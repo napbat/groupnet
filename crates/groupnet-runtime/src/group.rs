@@ -389,8 +389,7 @@ impl Group {
         self.entries_rx
             .borrow()
             .get(node)
-            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-            .unwrap_or_default()
+            .map_or_default(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     /// A snapshot of every node's live state entries as one map — built

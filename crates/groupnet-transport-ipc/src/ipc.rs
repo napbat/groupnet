@@ -437,8 +437,7 @@ impl IpcTransport {
             .state
             .book
             .lock()
-            .map(|book| book.peers.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|book| book.peers.keys().cloned().collect())
     }
 
     /// The live admitted peers of an admitted transport; `None` for a static

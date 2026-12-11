@@ -102,8 +102,7 @@ fn assert_published(engine: &GroupEngine, wiring: &Wiring) {
         let held: Vec<(&str, &[u8])> = engine.node_entries(node).collect();
         let published: Vec<(&str, &[u8])> = entries
             .get(node)
-            .map(|kv| kv.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect())
-            .unwrap_or_default();
+            .map_or_default(|kv| kv.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect());
         assert_eq!(published, held, "{node}'s entries");
     }
     assert!(
