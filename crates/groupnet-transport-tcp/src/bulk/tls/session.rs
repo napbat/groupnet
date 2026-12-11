@@ -1,6 +1,6 @@
-//! The TLS layer of the TLS data plane: TLS 1.3 only, ring only, RFC 7250 raw
-//! public keys in both directions, ALPN [`ALPN`], no session resumption, no
-//! early data, no SNI.
+//! The TLS layer of the TLS data plane: TLS 1.3 only, aws-lc-rs only, RFC
+//! 7250 raw public keys in both directions, ALPN [`ALPN`], no session
+//! resumption, no early data, no SNI.
 //!
 //! The hub presents its long-lived key and requires a client key, but accepts
 //! any client key: the TLS handshake proves that the client holds the key it
@@ -35,9 +35,9 @@ pub(super) const ALPN: &[u8] = b"groupnet/tcp-bulk/1";
 /// Neither side offers TLS 1.2, so its signature check never runs.
 const TLS12_REFUSED: &str = "TLS 1.2 is not offered";
 
-/// The ring provider every configuration of one endpoint shares.
+/// The aws-lc-rs provider every configuration of one endpoint shares.
 pub(super) fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// The hub's TLS configuration: its key, any client key, TLS 1.3, no

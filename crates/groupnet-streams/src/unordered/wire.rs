@@ -2,8 +2,8 @@
 
 use std::io;
 
+use aws_lc_rs::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
 use bytes::Bytes;
-use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
 use zerocopy::byteorder::network_endian::U64;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 

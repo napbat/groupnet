@@ -119,7 +119,7 @@ impl Credentials {
     /// The same mutually authenticated TLS 1.3 policy the tunnel enforces,
     /// minus routing-alias pins, which are not on the byte path.
     fn tls(&self) -> io::Result<(TlsConnector, TlsAcceptor)> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut roots = rustls::RootCertStore::empty();
         roots
             .add(CertificateDer::from(self.ca.clone()))

@@ -4,7 +4,7 @@ mod candidates;
 pub(super) use candidates::CandidateList;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use ring::hmac;
+use aws_lc_rs::hmac;
 use zerocopy::byteorder::big_endian::{U16, U64};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 

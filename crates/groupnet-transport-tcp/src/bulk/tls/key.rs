@@ -7,10 +7,10 @@
 use std::sync::Arc;
 use std::{error, fmt, io};
 
-use ring::digest::{SHA256, digest};
-use ring::rand::SystemRandom;
-use ring::signature::Ed25519KeyPair;
-use rustls::crypto::ring::sign::any_supported_type;
+use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::Ed25519KeyPair;
+use rustls::crypto::aws_lc_rs::sign::any_supported_type;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::sign::{CertifiedKey, SigningKey};
 
@@ -18,15 +18,14 @@ use rustls::sign::{CertifiedKey, SigningKey};
 /// a hub's long-lived identity, or a client's key for one connection.
 ///
 /// [`generate`](Self::generate) makes an Ed25519 key;
-/// [`from_pkcs8_der`](Self::from_pkcs8_der) loads any PKCS#8 key the ring
-/// provider signs with (Ed25519, ECDSA P-256 or P-384, RSA). A hub persists
-/// its key with [`secret_pkcs8_der`](Self::secret_pkcs8_der) so that its
-/// [`public_key`](Self::public_key), the value its clients pin, survives a
-/// restart.
+/// [`from_pkcs8_der`](Self::from_pkcs8_der) loads any PKCS#8 key the
+/// aws-lc-rs provider signs with (Ed25519, ECDSA P-256, P-384 or P-521, RSA).
+/// A hub persists its key with [`secret_pkcs8_der`](Self::secret_pkcs8_der)
+/// so that its [`public_key`](Self::public_key), the value its clients pin,
+/// survives a restart.
 ///
 /// Its `Debug` output names only the public key's fingerprint. Cloning it is
-/// cheap. Like [`ClusterSecret`](crate::ClusterSecret), it does not wipe its
-/// key material on drop.
+/// cheap. It does not wipe its PKCS#8 encoding on drop.
 #[derive(Clone)]
 pub struct TcpTlsKey {
     pkcs8: Arc<PrivatePkcs8KeyDer<'static>>,
@@ -57,8 +56,8 @@ impl TcpTlsKey {
     ///
     /// # Errors
     /// Returns [`TcpTlsKeyError::Malformed`] for bytes that are no key the
-    /// ring provider signs with, and [`TcpTlsKeyError::NoPublicKey`] for a key
-    /// whose public half the provider cannot encode.
+    /// aws-lc-rs provider signs with, and [`TcpTlsKeyError::NoPublicKey`] for
+    /// a key whose public half the provider cannot encode.
     pub fn from_pkcs8_der(der: Vec<u8>) -> Result<Self, TcpTlsKeyError> {
         let pkcs8 = PrivatePkcs8KeyDer::from(der);
         let signing = any_supported_type(&PrivateKeyDer::Pkcs8(pkcs8.clone_key()))
@@ -162,8 +161,8 @@ fn public_of(signing: &dyn SigningKey) -> Result<TcpTlsPublicKey, TcpTlsKeyError
 pub enum TcpTlsKeyError {
     /// The operating system's random source failed.
     Generate,
-    /// The bytes are no PKCS#8 key the ring provider signs with; the rustls
-    /// cause is the `source()`.
+    /// The bytes are no PKCS#8 key the aws-lc-rs provider signs with; the
+    /// rustls cause is the `source()`.
     Malformed(rustls::Error),
     /// The provider cannot encode the key's public half.
     NoPublicKey,
@@ -243,6 +242,33 @@ mod tests {
         );
         let pinned = TcpTlsPublicKey::from_der(key.public_key().as_der()).expect("pin");
         assert_eq!(&pinned, key.public_key());
+    }
+
+    /// A hub key that an earlier build stored, when ring was the provider:
+    /// ring's Ed25519 PKCS#8 v2 document for the seed `0..32`. It loads, and
+    /// its public key is still the one its clients pinned.
+    #[test]
+    fn a_stored_ring_ed25519_key_keeps_its_pinned_public_key() {
+        const PUBLIC: [u8; 32] = [
+            0x03, 0xa1, 0x07, 0xbf, 0xf3, 0xce, 0x10, 0xbe, 0x1d, 0x70, 0xdd, 0x18, 0xe7, 0x4b,
+            0xc0, 0x99, 0x67, 0xe4, 0xd6, 0x30, 0x9b, 0xa5, 0x0d, 0x5f, 0x1d, 0xdc, 0x86, 0x64,
+            0x12, 0x55, 0x31, 0xb8,
+        ];
+        let mut pkcs8 = vec![
+            0x30, 0x51, 0x02, 0x01, 0x01, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        pkcs8.extend(0..32u8);
+        pkcs8.extend([0x81, 0x21, 0x00]);
+        pkcs8.extend(PUBLIC);
+        let mut spki = vec![
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+        ];
+        spki.extend(PUBLIC);
+
+        let key = TcpTlsKey::from_pkcs8_der(pkcs8.clone()).expect("a stored ring key loads");
+        assert_eq!(key.public_key().as_der(), spki);
+        assert_eq!(key.secret_pkcs8_der(), pkcs8);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Unique native addresses for one test: a random pipe name on Windows, a
 //! socket in a fresh owner-only directory on Unix.
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use groupnet_transport_ipc::IpcAddress;
-use ring::rand::{SecureRandom, SystemRandom};
 
 /// One unique listener address, released with the test.
 #[derive(Debug)]

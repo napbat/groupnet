@@ -595,8 +595,8 @@ fn pair_secret(left: &Registration, right: &Registration) -> Session {
     } else {
         (right, left)
     };
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &first.proof);
-    let mut context = ring::hmac::Context::with_key(&key);
+    let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, &first.proof);
+    let mut context = aws_lc_rs::hmac::Context::with_key(&key);
     context.update(b"groupnet-udp-pair-v4");
     context.update(&first.session);
     context.update(&second.session);

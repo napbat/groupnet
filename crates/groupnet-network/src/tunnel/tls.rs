@@ -2,8 +2,8 @@
 
 use std::{fmt, io, sync::Arc};
 
+use aws_lc_rs::digest::{SHA256, digest};
 use groupnet_core::NodeId;
-use ring::digest::{SHA256, digest};
 use rustls::{
     ClientConfig, RootCertStore, ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer},
@@ -34,7 +34,7 @@ impl TlsIdentity {
     /// Longest certificate chain one identity presents.
     pub const MAX_CHAIN: usize = 8;
 
-    /// Builds ring-backed TLS 1.3 configurations from DER credentials.
+    /// Builds aws-lc-rs-backed TLS 1.3 configurations from DER credentials.
     /// Session resumption and early data are disabled in both directions.
     ///
     /// # Errors
@@ -63,7 +63,7 @@ impl TlsIdentity {
         let chain: Vec<_> = chain.into_iter().map(CertificateDer::from).collect();
         let key =
             PrivateKeyDer::try_from(key).map_err(|reason| TlsIdentityError::Key { reason })?;
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
             Arc::new(store.clone()),
             provider.clone(),

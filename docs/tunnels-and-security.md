@@ -554,8 +554,10 @@ What the secret leaves open:
 - **Replayed fragments.** Fragment tags are not replay-checked: an attacker
   who captured a member's genuine fragments can replay incomplete sets to hold
   reassembly slots (`ReassemblyConfig::max_pending`) until they time out.
-- The secret wipe: a `ClusterSecret` keeps ring's HMAC key (its precomputed
-  pad states, enough to forge tags), which ring does not zero on drop, and
+- The secret wipe: a `ClusterSecret` keeps aws-lc-rs's HMAC key (its
+  precomputed pad states, enough to forge tags) in one allocation that all
+  its clones share and that aws-lc-rs zeroes when the last clone is dropped
+  (a stack copy made while the key was built is not wiped), and
   `ClusterSecret::new` neither keeps nor wipes the caller's bytes; callers
   zero their own buffer after building it.
 
@@ -563,7 +565,7 @@ What the secret leaves open:
 
 `TcpBulkTransport<TcpTls>` (`groupnet-transport-tcp`, feature `tls`) is the
 TCP data plane for clients a hub was never configured with, across a trust
-boundary. Every connection is TLS 1.3 (ring provider, no session resumption,
+boundary. Every connection is TLS 1.3 (aws-lc-rs provider, no session resumption,
 no early data, no SNI, ALPN `groupnet/tcp-bulk/1`) with mutual authentication
 by RFC 7250 raw public keys, then an admission exchange inside TLS:
 

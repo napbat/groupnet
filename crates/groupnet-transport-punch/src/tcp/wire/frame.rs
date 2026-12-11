@@ -1,7 +1,7 @@
 //! Length-prefixed, optionally MAC-authenticated and sequenced frame I/O.
+use aws_lc_rs::hmac;
 use bytes::Bytes;
 use groupnet_transport::framing::{self, LengthHeader};
-use ring::hmac;
 use std::{io, sync::atomic::Ordering};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use zerocopy::byteorder::big_endian::{U16, U64};

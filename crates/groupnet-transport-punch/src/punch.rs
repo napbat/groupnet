@@ -21,12 +21,12 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aws_lc_rs::hmac;
 use bytes::Bytes;
 use groupnet_core::NodeId;
 use groupnet_transport::admission::{SessionLease, SessionRegistry};
 use groupnet_transport::link::AdmittedInbound;
 use groupnet_transport::{Inbound, QueueCapacity};
-use ring::hmac;
 use tokio::net::UdpSocket;
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinHandle;

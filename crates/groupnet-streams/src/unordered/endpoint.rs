@@ -7,13 +7,13 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use groupnet_core::NodeId;
 use groupnet_network::{
     ProtocolIo,
     tunnel::{TunnelTransport, TunneledStream},
 };
-use ring::rand::{SecureRandom, SystemRandom};
 use tokio::{
     sync::{Mutex as AsyncMutex, mpsc},
     time::timeout,

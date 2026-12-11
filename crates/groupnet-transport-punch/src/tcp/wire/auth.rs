@@ -1,5 +1,5 @@
 //! Frame-authentication keys, direction-separated control keys, and proofs.
-use ring::hmac;
+use aws_lc_rs::hmac;
 use std::sync::{Arc, atomic::AtomicU64};
 
 use super::Token;

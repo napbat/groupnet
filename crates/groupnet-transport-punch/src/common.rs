@@ -6,9 +6,9 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Mutex, MutexGuard};
 use std::{error, fmt, io};
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use groupnet_core::NodeId;
 use groupnet_transport::{NodeIdError, validate_node_id};
-use ring::rand::{SecureRandom, SystemRandom};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 
