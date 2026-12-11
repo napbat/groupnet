@@ -24,7 +24,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 [dev-dependencies]
 groupnet-network.workspace = true
 groupnet-rpc.workspace = true
-ring.workspace = true
+aws-lc-rs.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 groupnet-testkit = { path = "../groupnet-testkit", features = ["cluster"] }
 

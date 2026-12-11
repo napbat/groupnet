@@ -520,8 +520,7 @@ impl Harness {
             let map_of = |node: &NodeId| -> GrantMap {
                 view.get(node)
                     .and_then(|entries| entries.get(&self.grant_key))
-                    .map(|bytes| decode_grants(bytes))
-                    .unwrap_or_default()
+                    .map_or_default(|bytes| decode_grants(bytes))
             };
 
             let node = self.nodes.get_mut(&id).expect("a live node");

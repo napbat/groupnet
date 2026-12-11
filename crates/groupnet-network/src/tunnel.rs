@@ -38,9 +38,9 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use groupnet_core::NodeId;
 use groupnet_transport::bulk::BulkTransport;
-use ring::rand::{SecureRandom, SystemRandom};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{Mutex as AsyncMutex, mpsc},

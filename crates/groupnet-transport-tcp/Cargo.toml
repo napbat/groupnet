@@ -22,9 +22,9 @@ bulk = ["groupnet-transport/bulk", "groupnet-transport/auth", "dep:tokio-util", 
 # where a hub with a long-lived key admits clients it was never configured
 # with through an `Admission` policy, and each client dials with a fresh key
 # per connection and pins every hub's key (RFC 7250 raw public keys). Pulls
-# rustls and tokio-rustls on ring (already the workspace's TLS stack), ring
-# itself for key generation, and the shared admission contract.
-tls = ["bulk", "groupnet-transport/link", "dep:rustls", "dep:tokio-rustls", "dep:ring"]
+# rustls and tokio-rustls on aws-lc-rs (already the workspace's TLS stack),
+# aws-lc-rs itself for key generation, and the shared admission contract.
+tls = ["bulk", "groupnet-transport/link", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs"]
 # Router registration also needs the control-plane binding.
 link = ["msg", "groupnet-transport/link"]
 # Native rendezvous, candidate traversal, and relay fallback on the existing link.
@@ -39,7 +39,7 @@ bytes = { workspace = true }
 zerocopy = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["net", "io-util"] }
 tokio-util = { workspace = true, features = ["compat"], optional = true }
-ring = { workspace = true, optional = true }
+aws-lc-rs = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 tokio-rustls = { workspace = true, optional = true }
 

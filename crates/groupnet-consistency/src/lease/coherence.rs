@@ -165,8 +165,7 @@ impl CoherenceCore {
         let stragglers = self
             .inflight
             .remove(&token)
-            .map(|progress| progress.lapsed)
-            .unwrap_or_default();
+            .map_or_default(|progress| progress.lapsed);
         if stragglers.is_empty() {
             CoherenceStep::AllApplied
         } else {

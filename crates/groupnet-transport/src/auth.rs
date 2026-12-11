@@ -10,16 +10,17 @@
 //! A cluster that configures no secret authenticates nothing and must run on
 //! a private network that only its nodes can reach.
 //!
-//! The primitive is HMAC-SHA256 (`ring`). [`ClusterSecret::tag`] hashes a
+//! The primitive is HMAC-SHA256 (`aws-lc-rs`). [`ClusterSecret::tag`] hashes a
 //! domain label and a list of parts, each prefixed with its big-endian `u64`
 //! length, so no two different inputs share an encoding.
 //! [`ClusterSecret::verify`] compares in constant time. [`fresh_nonce`] draws
 //! from the operating system's random source.
 
+use std::sync::Arc;
 use std::{error, fmt, io};
 
-use ring::hmac;
-use ring::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::hmac;
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 
 /// Bytes in a [`ClusterSecret::tag`].
 pub const TAG_LEN: usize = 32;
@@ -30,14 +31,16 @@ pub const NONCE_LEN: usize = 32;
 /// The shared secret of a cluster: an HMAC-SHA256 key of at least
 /// [`MIN_LEN`](Self::MIN_LEN) bytes.
 ///
-/// It keeps ring's HMAC key: the precomputed inner and outer pad states,
-/// which are enough to forge tags and which ring does not zero on drop. It
-/// neither keeps nor wipes the bytes it was built from; callers wipe their own
-/// input buffer after [`new`](Self::new). Its `Debug` output names no part of
-/// it. Cloning it is cheap.
+/// It keeps aws-lc-rs's HMAC key: the precomputed inner and outer pad states,
+/// which are enough to forge tags. Every clone shares one allocation of them,
+/// which aws-lc-rs zeroes when the last clone is dropped; a stack copy made
+/// while [`new`](Self::new) built the key is not wiped. It neither keeps nor
+/// wipes the bytes it was built from; callers wipe their own input buffer
+/// after [`new`](Self::new). Its `Debug` output names no part of it. Cloning
+/// it is cheap.
 #[derive(Clone)]
 pub struct ClusterSecret {
-    key: hmac::Key,
+    key: Arc<hmac::Key>,
 }
 
 impl fmt::Debug for ClusterSecret {
@@ -66,7 +69,7 @@ impl ClusterSecret {
             });
         }
         Ok(Self {
-            key: hmac::Key::new(hmac::HMAC_SHA256, bytes),
+            key: Arc::new(hmac::Key::new(hmac::HMAC_SHA256, bytes)),
         })
     }
 

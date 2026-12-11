@@ -2,10 +2,10 @@
 
 use super::{Delivery, Frame, Inner, Receipt, Record, Tracked, error};
 use crate::codec::{self, MessageId, Outcome, Packet, ReceiptState, Rejection};
+use aws_lc_rs::digest;
 use bytes::Buf;
 use groupnet_core::{GroupId, NodeId};
 use groupnet_network::{ApplicationPacket, ProtocolIo};
-use ring::digest;
 use std::{
     io,
     sync::{Arc, Weak},

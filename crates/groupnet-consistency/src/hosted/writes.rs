@@ -701,8 +701,7 @@ impl<K: 'static> HostedWrites<K> {
             Commit::QuorumApplied => self
                 .committed
                 .as_ref()
-                .map(|committed| self.roster_view(&committed.voters))
-                .unwrap_or_default(),
+                .map_or_default(|committed| self.roster_view(&committed.voters)),
             Commit::AllApplied => self.selected_view(),
         }
     }

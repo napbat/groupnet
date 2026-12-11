@@ -103,7 +103,7 @@ ordered, through `groupnet-rpc`.
 API (feature `tls`; the facade's `tls` with `tcp`):
 
 - `TcpTlsKey`: a private key. `generate()` makes an Ed25519 key;
-  `from_pkcs8_der(Vec<u8>)` loads any PKCS#8 key the ring provider signs with;
+  `from_pkcs8_der(Vec<u8>)` loads any PKCS#8 key the aws-lc-rs provider signs with;
   `secret_pkcs8_der()` returns it for storage; `public_key()` returns its
   `TcpTlsPublicKey`.
 - `TcpTlsPublicKey`: a DER `SubjectPublicKeyInfo` (`from_der`, `as_der`,
@@ -127,7 +127,7 @@ API (feature `tls`; the facade's `tls` with `tcp`):
 
 Wire, in order:
 
-1. TLS 1.3 only (ring provider), ALPN `groupnet/tcp-bulk/1`, no resumption,
+1. TLS 1.3 only (aws-lc-rs provider), ALPN `groupnet/tcp-bulk/1`, no resumption,
    no early data, no SNI. Both sides authenticate with RFC 7250 raw public
    keys. The client offers a key it generated for this connection and accepts
    only the hub key it pinned for the dialed `NodeId`; the hub accepts any

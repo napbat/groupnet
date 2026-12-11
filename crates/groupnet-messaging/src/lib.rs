@@ -32,10 +32,10 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use groupnet_core::{GroupId, NodeId};
 pub use groupnet_network::{ProtocolId, ProtocolIo, Router};
 pub use groupnet_transport::{NodeIdError, QueueCapacity};
-use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     collections::HashMap,
     io,

@@ -286,8 +286,7 @@ impl TcpMsgTransport {
         let intro = config
             .advertise
             .or_else(|| (!local_addr.ip().is_unspecified()).then_some(local_addr))
-            .map(|a| a.to_string())
-            .unwrap_or_default();
+            .map_or_default(|a| a.to_string());
         #[cfg(feature = "link")]
         let learned_capacity = admission
             .as_ref()

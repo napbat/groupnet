@@ -78,8 +78,7 @@ impl GroupEngine {
         let local = self.local.clone();
         let voters = self
             .quorum_voters()
-            .map(|voters| voters.iter().filter(|v| **v != local).cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|voters| voters.iter().filter(|v| **v != local).cloned().collect());
         if let Some(q) = self.quorum_mut() {
             q.resigning = Some((epoch, voters));
         }

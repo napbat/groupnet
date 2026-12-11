@@ -48,12 +48,12 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use bytes::Bytes;
 use groupnet_core::NodeId;
 use groupnet_transport::admission::{SessionId, SessionRegistry};
 use groupnet_transport::link::{BoundLink, LinkConfig, LinkControl};
 use groupnet_transport::{Inbound, MAX_NODE_ID_BYTES, Transport, validate_node_id};
-use ring::rand::{SecureRandom, SystemRandom};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
 use tokio::time::Instant;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};

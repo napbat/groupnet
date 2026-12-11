@@ -299,8 +299,7 @@ impl Shared {
         let map_of = |node: &NodeId| {
             self.group
                 .node_entry(node, &self.grant_key)
-                .map(|bytes| decode_grants(&bytes))
-                .unwrap_or_default()
+                .map_or_default(|bytes| decode_grants(&bytes))
         };
         let roster: Vec<NodeId> = {
             let mut core = lock(&self.core);

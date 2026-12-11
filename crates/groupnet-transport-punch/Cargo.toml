@@ -12,7 +12,7 @@ groupnet-core.workspace = true
 groupnet-transport = { workspace = true, features = ["link", "framing"] }
 bytes.workspace = true
 zerocopy = { workspace = true, features = ["derive"] }
-ring.workspace = true
+aws-lc-rs.workspace = true
 socket2.workspace = true
 if-addrs.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time", "macros", "io-util"] }

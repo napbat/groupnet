@@ -83,8 +83,7 @@ impl Group {
     #[must_use]
     pub fn node_capabilities(&self, node: &NodeId) -> Vec<String> {
         self.node_entry(node, CAPS_KEY)
-            .map(|bytes| decode(&bytes))
-            .unwrap_or_default()
+            .map_or_default(|bytes| decode(&bytes))
     }
 
     /// Whether `node` advertises `cap`. `false` also covers "never

@@ -42,20 +42,22 @@ socket2 = { version = "0.6", features = ["all"] }
 if-addrs = "0.15"
 # Audited cryptographic primitives and TLS only; routing, discovery, reliability,
 # UDP hole-punching, IPC, and relay logic are implemented in this workspace.
-ring = "0.17"
+# aws-lc-rs is the one provider: the primitives below and rustls's provider,
+# so a consumer that also runs rustls on aws-lc-rs builds one crypto library.
+aws-lc-rs = "1"
 # 0.23.38 is the oldest release checked for RFC 7250 raw public keys, which
 # `groupnet-transport-tcp`'s `tls` data plane uses.
 rustls = { version = "0.23.38", default-features = false, features = [
-    "ring",
+    "aws_lc_rs",
     "std",
 ] }
 tokio-rustls = { version = "0.26", default-features = false, features = [
-    "ring",
+    "aws_lc_rs",
 ] }
 # Test-only, locally generated certificate fixtures for authentication regressions.
 rcgen = { version = "0.14", default-features = false, features = [
     "crypto",
-    "ring",
+    "aws_lc_rs",
 ] }
 
 [workspace.lints.rust]

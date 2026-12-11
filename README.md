@@ -88,15 +88,15 @@ streams only when the application asks for them.
 | Crate | Plane | Deps | Role |
 |-------|-------|------|------|
 | [`groupnet-core`](crates/groupnet-core) | — | none | sans-IO state machine: engine, ids, wire codec, coordinator selection |
-| [`groupnet-transport`](crates/groupnet-transport) | both | core, bytes *(+framing: zerocopy, tokio I/O traits; +bulk: framing, futures-io; +link: tokio, tokio-util, futures-util; +auth: ring)* | runtime-free `Transport` and validated `QueueCapacity`, shared length-prefix `framing`, optional `BulkTransport`, shared object-safe link registration/lifecycle, and the cluster's shared `auth::ClusterSecret` |
+| [`groupnet-transport`](crates/groupnet-transport) | both | core, bytes *(+framing: zerocopy, tokio I/O traits; +bulk: framing, futures-io; +link: tokio, tokio-util, futures-util; +auth: aws-lc-rs)* | runtime-free `Transport` and validated `QueueCapacity`, shared length-prefix `framing`, optional `BulkTransport`, shared object-safe link registration/lifecycle, and the cluster's shared `auth::ClusterSecret` |
 | [`groupnet-transport-mem`](crates/groupnet-transport-mem) | both | transport, core, tokio(sync) *(+bulk feature: transport(bulk), tokio(io-util), tokio-util(compat))* | in-process bindings (tests, examples, single-process): datagrams always, `MemBulkNet` byte streams under feature `bulk` |
 | [`groupnet-transport-udp`](crates/groupnet-transport-udp) | control | transport, core, tokio(net) | UDP binding over real sockets |
-| [`groupnet-transport-tcp`](crates/groupnet-transport-tcp) | both | transport, core, tokio(net) *(+bulk: transport(auth))* *(+tls: rustls, tokio-rustls, ring, transport(link))* | persistent TCP messages (`TcpMsgTransport`), TCP streams (`TcpBulkTransport`, mutually authenticated under a cluster secret; with feature `tls`, a TLS 1.3 hub admitting dial-only clients with per-connection keys and pinned hub keys), and `TcpLink` registration |
+| [`groupnet-transport-tcp`](crates/groupnet-transport-tcp) | both | transport, core, tokio(net) *(+bulk: transport(auth))* *(+tls: rustls, tokio-rustls, aws-lc-rs, transport(link))* | persistent TCP messages (`TcpMsgTransport`), TCP streams (`TcpBulkTransport`, mutually authenticated under a cluster secret; with feature `tls`, a TLS 1.3 hub admitting dial-only clients with per-connection keys and pinned hub keys), and `TcpLink` registration |
 | [`groupnet-transport-ipc`](crates/groupnet-transport-ipc) | both | transport(link), core, tokio *(+bulk feature: transport(bulk), tokio-util(compat))* | native named pipes/Unix sockets: persistent messages (`IpcTransport`) and `IpcLink` registration; local streams (`IpcBulkTransport`, a hub admitting dial-only clients through an optional admission policy) under feature `bulk` |
-| [`groupnet-transport-punch`](crates/groupnet-transport-punch) | connectivity | transport admission/session primitives, core, tokio, ring, socket2, if-addrs | native adjacent-node UDP/TCP connections, candidate checks, rendezvous and relay; no transport or router link |
-| [`groupnet-network`](crates/groupnet-network) | both | transport(auth, bulk, link), tokio, rustls, ring | protocol-independent group-network routing (frames sealed under an optional cluster secret) and pinned end-to-end TLS streams |
-| [`groupnet-messaging`](crates/groupnet-messaging) | application packets | core, network, bytes, ring, tokio, tokio-util | static send-only `MessageProtocol`, generic receipt contexts, `Messaging` endpoint, bounded retry/deduplication |
-| [`groupnet-streams`](crates/groupnet-streams) | sessions | core, network, transport(bulk), bytes, ring, futures-util, tokio, tokio-util | static `SessionProtocol`, shared protocol engines, authenticated session policies |
+| [`groupnet-transport-punch`](crates/groupnet-transport-punch) | connectivity | transport admission/session primitives, core, tokio, aws-lc-rs, socket2, if-addrs | native adjacent-node UDP/TCP connections, candidate checks, rendezvous and relay; no transport or router link |
+| [`groupnet-network`](crates/groupnet-network) | both | transport(auth, bulk, link), tokio, rustls, aws-lc-rs | protocol-independent group-network routing (frames sealed under an optional cluster secret) and pinned end-to-end TLS streams |
+| [`groupnet-messaging`](crates/groupnet-messaging) | application packets | core, network, bytes, aws-lc-rs, tokio, tokio-util | static send-only `MessageProtocol`, generic receipt contexts, `Messaging` endpoint, bounded retry/deduplication |
+| [`groupnet-streams`](crates/groupnet-streams) | sessions | core, network, transport(bulk), bytes, aws-lc-rs, futures-util, tokio, tokio-util | static `SessionProtocol`, shared protocol engines, authenticated session policies |
 | [`groupnet-runtime`](crates/groupnet-runtime) | both | core, transport(bulk, link), messaging, streams, network, tokio | non-generic managed `Node` and the group-less `Client` role over one shared `Participant`, unsealed `PeerImplementation` / `ReceiveBinding`, generic `Endpoint<P>` / `Peer<P>` over restricted `ManagedProtocol` views, group actors, receive callbacks/fanout reports, and `FileGrantStore` |
 | [`groupnet-rpc`](crates/groupnet-rpc) | data | core, transport(bulk), bytes, futures-util(io), tokio(rt, sync, time, macros) | request/response RPC and credit-bounded server-push subscriptions over the data plane: concurrent calls and subscriptions multiplexed onto one stream per peer, deadlines, bounded frames, per-connection handler and subscription limits |
 | [`groupnet-consistency`](crates/groupnet-consistency) | — *(data, under `handoff` or `volatile-bootstrap-bulk`)* | core, runtime, tokio(sync) *(+handoff or volatile-bootstrap-bulk feature: transport(bulk), bytes, futures-util)* | session-consistency layer: per-writer sequenced write feeds (loss & restarts surface as explicit gaps) + read-your-writes frontiers; two opt-in pieces reach the data plane: the `handoff` tier, to pull a covering snapshot a gap cannot replay, and `volatile-bootstrap-bulk`, volatile recovery's bounded peer bootstrap transfer |
@@ -1285,9 +1285,10 @@ A keyed node refuses unkeyed peers and peers with another secret, in both
 directions; there is no fallback. The secret proves membership of the
 cluster, not one identity: every holder can speak for every node, and it does
 not encrypt anything. Pinned TLS tunnels remain the way to authenticate and
-encrypt between individual nodes. `ClusterSecret` keeps ring's HMAC key (its
-precomputed pad states), which is not zeroed on drop, and does not wipe the
-bytes it was built from: zero your own buffer after `ClusterSecret::new`.
+encrypt between individual nodes. `ClusterSecret` keeps aws-lc-rs's HMAC key
+(its precomputed pad states) in one allocation shared by its clones, which
+aws-lc-rs zeroes when the last clone is dropped, and does not wipe the bytes
+it was built from: zero your own buffer after `ClusterSecret::new`.
 
 ### RPC: calls and subscriptions (feature `rpc`)
 
