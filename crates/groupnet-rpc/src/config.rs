@@ -228,8 +228,8 @@ pub struct RpcServerConfig {
     /// [`RpcServer::reserve`](crate::RpcServer::reserve) waits until one
     /// ends (idle eviction ends unused ones).
     pub max_connections: QueueCapacity,
-    /// How long a connection with no request read and no handler running
-    /// stays open; answers already produced are written before it closes.
+    /// How long a connection with no request read, no handler running and no
+    /// frame on its way in or out stays open; answers already produced are written before it closes.
     /// Nonzero, at most [`MAX_TIMEOUT`]. Keep it above the clients'
     /// [`RpcConfig::idle_timeout`]. A live subscription is running work: it
     /// keeps the connection from idling.

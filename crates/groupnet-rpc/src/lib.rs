@@ -231,8 +231,8 @@
 //!   without a subscribe handler [`RpcStatus::SUBSCRIPTIONS_UNSUPPORTED`]).
 //! * Idle connections are closed: by the client after its `idle_timeout`
 //!   with no call waiting and no subscription open, by the server after its
-//!   `idle_timeout` with no frame read and no handler or subscription
-//!   running. Keep the server's longer than the
+//!   `idle_timeout` with no frame read or on its way and no handler or
+//!   subscription running. Keep the server's longer than the
 //!   clients', so the side that knows nothing is in flight closes first.
 //!   Configured timers are bounded by [`MAX_TIMEOUT`], the wire deadline's
 //!   `u32` milliseconds; a call's timeout saturates to it — the one
@@ -241,14 +241,13 @@
 mod client;
 mod codec;
 mod config;
+mod halves;
+mod pulse;
 mod server;
 
 use std::error::Error;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-
-use futures_util::io::AsyncWrite;
-use tokio::sync::mpsc;
 
 pub use bytes::Bytes;
 pub use client::{RpcClient, Subscription};
@@ -262,8 +261,6 @@ pub use server::{
     NoSubscriptions, RpcServeError, RpcServer, RpcServerHandle, RpcSlot, SinkError,
     SubscribeHandler, SubscriptionSink,
 };
-
-use codec::Encoded;
 
 /// Locks a mutex whose data stays consistent across a panic: every critical
 /// section here is a single map, flag or task-set update.
@@ -397,25 +394,6 @@ impl Error for RpcError {
         match self {
             Self::Remote(status) => Some(status),
             _ => None,
-        }
-    }
-}
-
-/// A connection's single writer: the only code that writes to its stream, so
-/// frames never interleave. Returns when every sender is gone or a write
-/// fails (the connection is then torn down by its owner).
-async fn write_frames<W: AsyncWrite + Unpin>(
-    writer: &mut DataStream<W>,
-    frames: &mut mpsc::Receiver<Encoded>,
-    max_frame_bytes: FrameLimit,
-) {
-    while let Some(frame) = frames.recv().await {
-        if writer
-            .send_bounded_parts(frame.head(), frame.body(), max_frame_bytes.frame_bytes())
-            .await
-            .is_err()
-        {
-            return;
         }
     }
 }

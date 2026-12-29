@@ -1,0 +1,123 @@
+//! A carrier of the test's own, as an application would write one: the
+//! in-memory data plane behind a link that the test can slow down, with an
+//! error type that groupnet does not know.
+
+use std::fmt;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+use std::time::Duration;
+
+use futures_util::io::{AsyncRead, AsyncWrite};
+use groupnet_core::NodeId;
+use groupnet_transport::bulk::BulkTransport;
+use groupnet_transport_mem::MemBulkTransport;
+use tokio::time::{Instant, Sleep, sleep};
+
+/// Bytes a slow link carries in each [`TICK`], in each direction.
+pub(crate) const CHUNK: usize = 4096;
+pub(crate) const TICK: Duration = Duration::from_secs(1);
+
+/// The carrier: it only dials.
+#[derive(Debug)]
+pub(crate) struct Scripted {
+    pub(crate) inner: MemBulkTransport,
+    pub(crate) slow: bool,
+}
+
+/// The carrier's own error.
+#[derive(Debug)]
+pub(crate) struct ScriptedError(io::Error);
+
+impl fmt::Display for ScriptedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the scripted link did not open")
+    }
+}
+
+impl std::error::Error for ScriptedError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+impl BulkTransport for Scripted {
+    type Error = ScriptedError;
+    type Stream = Link;
+
+    async fn connect(&self, to: &NodeId) -> Result<Link, ScriptedError> {
+        let inner = self.inner.connect(to).await.map_err(ScriptedError)?;
+        let tick = || self.slow.then(|| Box::pin(sleep(TICK)));
+        Ok(Link {
+            inner,
+            read: tick(),
+            write: tick(),
+        })
+    }
+
+    async fn accept(&self) -> Result<(NodeId, Link), ScriptedError> {
+        std::future::pending().await
+    }
+}
+
+/// When a slow link carries its next chunk; `None` on a fast one.
+type Tick = Option<Pin<Box<Sleep>>>;
+
+/// The client's end of the link.
+pub(crate) struct Link {
+    inner: <MemBulkTransport as BulkTransport>::Stream,
+    read: Tick,
+    write: Tick,
+}
+
+/// Waits for the next tick of a slow link and returns how much of `len` it
+/// carries.
+fn carried(tick: &mut Tick, cx: &mut Context<'_>, len: usize) -> Poll<usize> {
+    let Some(tick) = tick else {
+        return Poll::Ready(len);
+    };
+    ready!(tick.as_mut().poll(cx));
+    Poll::Ready(len.min(CHUNK))
+}
+
+fn carry_next(tick: &mut Tick) {
+    if let Some(tick) = tick {
+        tick.as_mut().reset(Instant::now() + TICK);
+    }
+}
+
+impl AsyncRead for Link {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        let link = &mut *self;
+        let len = ready!(carried(&mut link.read, cx, buf.len()));
+        let read = ready!(Pin::new(&mut link.inner).poll_read(cx, &mut buf[..len]));
+        carry_next(&mut link.read);
+        Poll::Ready(read)
+    }
+}
+
+impl AsyncWrite for Link {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let link = &mut *self;
+        let len = ready!(carried(&mut link.write, cx, buf.len()));
+        let written = ready!(Pin::new(&mut link.inner).poll_write(cx, &buf[..len]));
+        carry_next(&mut link.write);
+        Poll::Ready(written)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_close(cx)
+    }
+}

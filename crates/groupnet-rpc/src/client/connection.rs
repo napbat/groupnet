@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+use futures_util::io::{AsyncRead, AsyncWrite};
 use groupnet_transport::bulk::DataStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -16,7 +16,9 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::codec::{Encoded, Frame};
 use crate::config::{FrameLimit, RpcConfig};
-use crate::{RpcStatus, lock, write_frames};
+use crate::halves::{self, Received};
+use crate::pulse::Pulse;
+use crate::{RpcStatus, lock};
 
 /// One live connection: the writer's queue, the calls and subscriptions
 /// awaiting frames, and the task that drives both halves of the stream.
@@ -310,35 +312,31 @@ async fn drive<S>(
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let _close = CloseOnExit(calls.clone());
-    let (read_half, write_half) = stream.into_inner().split();
-    let mut reader = DataStream::new(read_half);
-    let mut writer = DataStream::new(write_half);
+    let pulse = Pulse::new();
+    let (mut reader, mut writer) = halves::split(stream, &pulse, max_frame_bytes);
     let read = async {
         // A clean end, a read error, a malformed frame, a frame only a
         // client sends, or an item beyond its credit all end the connection.
-        while let Ok(Some(bytes)) = reader.recv_bounded(max_frame_bytes.frame_bytes()).await {
-            match Frame::decode(&bytes) {
-                Ok(Frame::Response { id, payload }) => calls.answer(id, Ok(payload)),
-                Ok(Frame::Error { id, status }) => calls.answer(id, Err(status)),
-                Ok(Frame::Item { id, payload }) => {
+        while let Some(Received { frame, .. }) = reader.next().await {
+            match frame {
+                Frame::Response { id, payload } => calls.answer(id, Ok(payload)),
+                Frame::Error { id, status } => calls.answer(id, Err(status)),
+                Frame::Item { id, payload } => {
                     if calls.item(id, payload).is_err() {
                         return;
                     }
                 }
-                Ok(Frame::End { id }) => calls.end(id),
-                Ok(
-                    Frame::Request { .. }
-                    | Frame::Subscribe { .. }
-                    | Frame::Credit { .. }
-                    | Frame::Cancel { .. },
-                )
-                | Err(_) => return,
+                Frame::End { id } => calls.end(id),
+                Frame::Request { .. }
+                | Frame::Subscribe { .. }
+                | Frame::Credit { .. }
+                | Frame::Cancel { .. } => return,
             }
         }
     };
     tokio::select! {
         () = read => {}
-        () = write_frames(&mut writer, &mut queue, max_frame_bytes) => {}
+        () = writer.drain(&mut queue) => {}
         () = idle_out(&calls, idle) => {}
     }
 }

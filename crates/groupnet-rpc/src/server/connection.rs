@@ -9,18 +9,20 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::FutureExt;
-use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+use futures_util::io::{AsyncRead, AsyncWrite};
 use groupnet_core::NodeId;
 use groupnet_transport::bulk::DataStream;
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, sleep_until, timeout_at};
 
 use super::subscription::{Opening, SubscribeHandler, Subscriptions};
 use super::turns::{Turn, Turns};
+use crate::RpcStatus;
 use crate::codec::{ERROR_HEAD, Encoded, Frame, RESPONSE_HEAD};
 use crate::config::{CallLine, FrameLimit, RpcServerConfig};
-use crate::{RpcStatus, write_frames};
+use crate::halves::{self, FrameReader, Received};
+use crate::pulse::Pulse;
 
 /// Counts one live connection and holds its admission slot for as long as
 /// it exists — including a task aborted before its first poll, since the
@@ -72,27 +74,35 @@ pub(super) async fn serve<T, H, F, S>(
     F: Future<Output = Result<Bytes, RpcStatus>> + Send + 'static,
     S: SubscribeHandler,
 {
-    let (read_half, write_half) = stream.into_inner().split();
-    let mut reader = DataStream::new(read_half);
-    let mut writer = DataStream::new(write_half);
+    let pulse = Pulse::new();
+    let (mut reader, mut writer) = halves::split(stream, &pulse, config.max_frame_bytes);
     let (answers, mut queue) = mpsc::channel(config.max_concurrent_per_connection.get());
     let end = tokio::select! {
-        end = read_frames(&mut reader, from, handlers, config, answers) => end,
-        () = write_frames(&mut writer, &mut queue, config.max_frame_bytes) => ReadEnd::Closed,
+        end = read_frames(&mut reader, &pulse, from, handlers, config, answers) => end,
+        () = writer.drain(&mut queue) => ReadEnd::Closed,
     };
-    if end == ReadEnd::Idle {
+    // A frame that stopped halfway cannot be resumed, so nothing follows it.
+    if end == ReadEnd::Idle && !pulse.is_writing() {
         // Every handler and subscription has finished and every answer
         // sender is gone (a sink keeps only a weak one), so the writer drains
         // the queue and returns.
-        write_frames(&mut writer, &mut queue, config.max_frame_bytes).await;
+        writer.drain(&mut queue).await;
     }
 }
 
 /// Resolves once every running handler and subscription has finished and
-/// `idle` has then passed with nothing new to do.
-async fn idle_out(work: &mut JoinSet<()>, idle: Duration) {
+/// `idle` has then passed with nothing to do. A frame that arrives or is
+/// written in parts is something to do while it moves.
+async fn idle_out(work: &mut JoinSet<()>, pulse: &Pulse, idle: Duration) {
     while work.join_next().await.is_some() {}
-    tokio::time::sleep(idle).await;
+    let mut quiet = Instant::now();
+    loop {
+        sleep_until(quiet + idle).await;
+        match pulse.progress() {
+            Some(last) if last > quiet => quiet = last,
+            _ => return,
+        }
+    }
 }
 
 /// Reads frames until the connection ends: one bounded task per request,
@@ -102,15 +112,16 @@ async fn idle_out(work: &mut JoinSet<()>, idle: Duration) {
 /// Only a full answer queue holds the reader, and then the writer sees the
 /// connection end. Returns on a clean end, a read error, any frame a client
 /// must not send (or a subscription protocol violation), or idleness.
-async fn read_frames<R, H, F, S>(
-    reader: &mut DataStream<R>,
+async fn read_frames<T, H, F, S>(
+    reader: &mut FrameReader<'_, T>,
+    pulse: &Pulse,
     from: NodeId,
     (handler, subscribe): (H, S),
     config: RpcServerConfig,
     answers: mpsc::Sender<Encoded>,
 ) -> ReadEnd
 where
-    R: AsyncRead + Unpin,
+    T: AsyncRead + AsyncWrite + Unpin,
     H: Fn(NodeId, Bytes) -> F + Clone + Send + 'static,
     F: Future<Output = Result<Bytes, RpcStatus>> + Send + 'static,
     S: SubscribeHandler,
@@ -127,29 +138,29 @@ where
     loop {
         while work.try_join_next().is_some() {}
         let read = tokio::select! {
-            read = reader.recv_bounded(config.max_frame_bytes.frame_bytes()) => read,
-            () = idle_out(&mut work, config.idle_timeout) => return ReadEnd::Idle,
+            read = reader.next() => read,
+            () = idle_out(&mut work, pulse, config.idle_timeout) => return ReadEnd::Idle,
         };
-        let Ok(Some(bytes)) = read else {
+        let Some(Received { frame, bytes }) = read else {
             return ReadEnd::Closed;
         };
         let received = Instant::now();
-        let request = match Frame::decode(&bytes) {
-            Ok(Frame::Request {
+        let request = match frame {
+            Frame::Request {
                 id,
                 deadline_ms,
                 payload,
-            }) => Request {
+            } => Request {
                 from: from.clone(),
                 id,
                 deadline: received + Duration::from_millis(u64::from(deadline_ms)),
                 payload,
             },
-            Ok(Frame::Subscribe {
+            Frame::Subscribe {
                 id,
                 window,
                 payload,
-            }) => {
+            } => {
                 let opening = Opening {
                     from: from.clone(),
                     id,
@@ -167,25 +178,22 @@ where
                 }
                 continue;
             }
-            Ok(Frame::Credit { id, grant }) => {
+            Frame::Credit { id, grant } => {
                 if subscriptions.credit(id, grant).is_err() {
                     return ReadEnd::Closed;
                 }
                 continue;
             }
-            Ok(Frame::Cancel { id }) => {
+            Frame::Cancel { id } => {
                 subscriptions.cancel(id);
                 continue;
             }
-            Ok(
-                Frame::Response { .. }
-                | Frame::Error { .. }
-                | Frame::Item { .. }
-                | Frame::End { .. },
-            )
-            | Err(_) => return ReadEnd::Closed,
+            Frame::Response { .. }
+            | Frame::Error { .. }
+            | Frame::Item { .. }
+            | Frame::End { .. } => return ReadEnd::Closed,
         };
-        if let Some(turn) = turns.admit(bytes.len()) {
+        if let Some(turn) = turns.admit(bytes) {
             work.spawn(answer(
                 request,
                 handler.clone(),
