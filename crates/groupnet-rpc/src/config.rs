@@ -279,6 +279,10 @@ pub struct CallLine {
     /// Bytes of the request frames that wait at once. A call waits whatever
     /// its size when no other call does, so the line holds at most the larger
     /// of this and one frame.
+    ///
+    /// This counts for each connection: a server can hold it once for each of
+    /// its [`RpcServerConfig::max_connections`]. Lower it where many clients,
+    /// or clients that are not trusted, connect.
     pub bytes: NonZeroUsize,
 }
 

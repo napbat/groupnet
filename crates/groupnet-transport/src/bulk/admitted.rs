@@ -22,7 +22,7 @@ use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligne
 use super::{DialError, DialErrorKind};
 use crate::MAX_NODE_ID_BYTES;
 use crate::admission::{Admission, JoinRequest, MAX_CREDENTIAL_BYTES};
-use crate::framing::{LengthHeader, write_vectored};
+use crate::framing::{LengthHeader, read_field, write_vectored};
 
 /// The exchange's version. A hello with any other version is refused.
 const VERSION: u8 = 1;
@@ -171,16 +171,6 @@ async fn judge(
         ));
     }
     Ok(())
-}
-
-/// Reads one field of at most `max` bytes, refusing a longer one before it
-/// allocates.
-async fn read_field(stream: &mut (impl AsyncRead + Unpin), max: usize) -> io::Result<Vec<u8>> {
-    let mut header = LengthHeader::new_zeroed();
-    stream.read_exact(header.as_mut_bytes()).await?;
-    let mut bytes = vec![0; header.length_within(max)?];
-    stream.read_exact(&mut bytes).await?;
-    Ok(bytes)
 }
 
 /// Reads one id field: nonempty UTF-8 within the identity bound.

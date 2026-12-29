@@ -10,14 +10,15 @@
 use std::io;
 
 use groupnet_core::NodeId;
-use groupnet_transport::framing::LengthHeader;
 #[cfg(feature = "msg")]
 use groupnet_transport::framing::write_vectored;
+use groupnet_transport::framing::{LengthHeader, read_field};
 use groupnet_transport::{MAX_NODE_ID_BYTES, validate_node_id};
+use tokio::io::AsyncRead;
 #[cfg(feature = "msg")]
 use tokio::io::AsyncWrite;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use zerocopy::{FromZeros, IntoBytes};
+#[cfg(feature = "msg")]
+use zerocopy::IntoBytes;
 
 /// Longest accepted advertised address in an intro.
 #[cfg(feature = "msg")]
@@ -67,34 +68,6 @@ pub(crate) async fn write_intro(
         ],
     )
     .await
-}
-
-/// Reads one typed length prefix.
-async fn read_header(sock: &mut (impl AsyncRead + Unpin)) -> io::Result<LengthHeader> {
-    let mut header = LengthHeader::new_zeroed();
-    sock.read_exact(header.as_mut_bytes()).await?;
-    Ok(header)
-}
-
-/// Reads the body announced by `header`, rejecting it above `max` before
-/// allocating.
-pub(crate) async fn read_body(
-    sock: &mut (impl AsyncRead + Unpin),
-    header: LengthHeader,
-    max: usize,
-) -> io::Result<Vec<u8>> {
-    let mut bytes = vec![0; header.length_within(max)?];
-    sock.read_exact(&mut bytes).await?;
-    Ok(bytes)
-}
-
-/// Reads one length-prefixed field of at most `max` bytes.
-pub(crate) async fn read_field(
-    sock: &mut (impl AsyncRead + Unpin),
-    max: usize,
-) -> io::Result<Vec<u8>> {
-    let header = read_header(sock).await?;
-    read_body(sock, header, max).await
 }
 
 /// Decodes a node id body: nonempty UTF-8 within the identity bound.

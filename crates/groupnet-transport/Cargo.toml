@@ -10,11 +10,12 @@ repository.workspace = true
 [features]
 # Default is the control-plane trait, its shared byte buffer, and the
 # validated `QueueCapacity` (no runtime dependency).
-# `framing` adds the shared length-prefix header, frame ceiling and vectored
-# writer; it needs only Tokio's I/O traits (no runtime features).
-framing = ["dep:zerocopy", "dep:tokio"]
+# `framing` adds the shared length-prefix header, frame ceiling, field reader
+# and vectored writer; it needs only Tokio's I/O traits and their helpers (no
+# runtime features).
+framing = ["dep:zerocopy", "dep:tokio", "tokio/io-util"]
 # `bulk` adds the data-plane stream trait + framing and pulls its deps.
-bulk = ["framing", "dep:futures-util", "tokio/io-util"]
+bulk = ["framing", "dep:futures-util"]
 # Object-safe link initialization with statically dispatched, bounded I/O workers.
 link = [
     "dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros",

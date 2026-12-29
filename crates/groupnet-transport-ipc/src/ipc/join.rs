@@ -11,9 +11,9 @@ use std::io;
 
 use groupnet_core::NodeId;
 use groupnet_transport::admission::MAX_CREDENTIAL_BYTES;
-use groupnet_transport::framing::{LengthHeader, write_vectored};
+use groupnet_transport::framing::{LengthHeader, read_field, write_vectored};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
-use zerocopy::{FromZeros, IntoBytes};
+use zerocopy::IntoBytes;
 
 use super::frame::{MAX_ID, validate_id};
 
@@ -87,16 +87,6 @@ pub(super) async fn read_id(stream: &mut (impl AsyncRead + Unpin)) -> io::Result
     String::from_utf8(bytes)
         .map(NodeId::new)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "IPC identity is not UTF-8"))
-}
-
-/// Reads one field of at most `max` bytes, refusing a longer one before it
-/// allocates.
-async fn read_field(stream: &mut (impl AsyncRead + Unpin), max: usize) -> io::Result<Vec<u8>> {
-    let mut header = LengthHeader::new_zeroed();
-    stream.read_exact(header.as_mut_bytes()).await?;
-    let mut bytes = vec![0; header.length_within(max)?];
-    stream.read_exact(&mut bytes).await?;
-    Ok(bytes)
 }
 
 #[cfg(test)]

@@ -3,14 +3,15 @@
 //!
 //! This module is the single owner of the stream-frame ceiling
 //! ([`MAX_FRAME_BYTES`]), the typed big-endian length prefix
-//! ([`LengthHeader`]), and the partial-write-safe vectored writer
+//! ([`LengthHeader`]), the reader of one length-prefixed field
+//! ([`read_field`]), and the partial-write-safe vectored writer
 //! ([`write_vectored`]). Protocols layer their own headers, validation and
 //! authentication on top; none restates these.
 //!
 //! ## Tokio-only
 //!
-//! [`write_vectored`] takes Tokio's [`AsyncWrite`]: it serves the Tokio-based
-//! adapters in this workspace. There is deliberately no `futures-io`
+//! [`read_field`] and [`write_vectored`] take Tokio's [`AsyncRead`] and
+//! [`AsyncWrite`]: they serve the Tokio-based adapters in this workspace. There is deliberately no `futures-io`
 //! counterpart here. Runtime-agnostic code frames its streams through
 //! `bulk::DataStream` (feature `bulk`), which accepts any `futures-io`
 //! stream and shares this module's ceiling, header and partial-write loop;
@@ -22,9 +23,9 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::{error, fmt};
 
-use tokio::io::AsyncWrite;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use zerocopy::byteorder::big_endian::U32;
-use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
+use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 /// The largest frame payload any length-prefixed stream protocol accepts:
 /// 256 MiB. Per-protocol and per-operation limits may only be smaller.
@@ -102,6 +103,37 @@ impl LengthHeader {
             .filter(|length| *length <= max_bytes)
             .ok_or(FrameLengthError::ReceivedAboveLimit { length, max_bytes })
     }
+}
+
+/// Reads one field: a [`LengthHeader`] and the body that it announces.
+///
+/// # Errors
+/// As [`read_body`], and any I/O error of the header.
+pub async fn read_field(
+    stream: &mut (impl AsyncRead + Unpin),
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
+    let mut header = LengthHeader::new_zeroed();
+    stream.read_exact(header.as_mut_bytes()).await?;
+    read_body(stream, header, max_bytes).await
+}
+
+/// Reads the body that `header` announces, for a protocol whose own header
+/// holds the length. A body above `max_bytes` is refused before it is
+/// allocated.
+///
+/// # Errors
+/// The [`FrameLengthError`] of [`LengthHeader::length_within`] as an
+/// `io::Error`; any I/O error, including the end of the stream inside the
+/// body.
+pub async fn read_body(
+    stream: &mut (impl AsyncRead + Unpin),
+    header: LengthHeader,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0; header.length_within(max_bytes)?];
+    stream.read_exact(&mut bytes).await?;
+    Ok(bytes)
 }
 
 /// Why a frame length or a frame limit was refused.
