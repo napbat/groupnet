@@ -7,7 +7,7 @@
 //! optional [`Admission`] policy ([`IpcBulkConfig::admission`]).
 //! [`dial_only`](IpcBulkTransport::dial_only) makes a client that registers hub
 //! addresses and never listens. Every connection opens with a versioned
-//! identity handshake (`GNIB`, version 1; see `handshake` for the wire): the
+//! identity handshake (`GNIB`, version 1; see [`AdmissionHandshake`] for the wire): the
 //! dialer claims its id and presents an opaque credential, the acceptor's
 //! policy judges the claim, and the acceptor answers with its own id, which
 //! the dialer checks against the peer it dialed. Without a policy every local
@@ -24,7 +24,6 @@
 //! accepts, and counts in [`IpcBulkTransport::auth_failures`].
 
 mod config;
-mod handshake;
 
 use std::collections::HashMap;
 use std::io;
@@ -37,7 +36,7 @@ use std::time::Duration;
 use groupnet_core::NodeId;
 use groupnet_transport::QueueCapacity;
 use groupnet_transport::admission::Admission;
-use groupnet_transport::bulk::{BulkTransport, DialError, DialErrorKind};
+use groupnet_transport::bulk::{AdmissionHandshake, BulkTransport, DialError, DialErrorKind};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
@@ -47,6 +46,9 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 pub use config::{IpcBulkConfig, IpcBulkConfigError, IpcBulkDialConfig};
 
 use crate::ipc::{IpcAddress, IpcPeerError, frame, platform};
+
+/// The exchange that opens every connection.
+const HANDSHAKE: AdmissionHandshake = AdmissionHandshake::new(*b"GNIB");
 
 /// One established data-plane connection of an [`IpcBulkTransport`]: a Unix
 /// socket or a Windows named pipe, past its identity handshake.
@@ -303,7 +305,7 @@ impl BulkTransport for IpcBulkTransport {
             .map_err(absent)?;
         let dialed = timeout_at(
             deadline,
-            handshake::dial(&mut stream, &identity.local, &identity.credential, to),
+            HANDSHAKE.dial(&mut stream, &identity.local, &identity.credential, to),
         )
         .await
         .unwrap_or_else(|_| Err(missed_deadline()));
@@ -408,10 +410,11 @@ async fn attribute(
 ) {
     let accepted = timeout(
         identity.handshake_timeout,
-        handshake::accept(
+        HANDSHAKE.accept(
             &mut stream.stream,
             &identity.local,
             identity.admission.as_deref(),
+            None,
         ),
     )
     .await;

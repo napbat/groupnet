@@ -108,7 +108,7 @@ groupnet-sim = { workspace = true, optional = true }
 
 # The async examples drive the runtime, so they need a Tokio executor.
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util", "test-util"] }
 tokio-util = { workspace = true, features = ["compat"] }
 rcgen = { workspace = true }
 # TLS-over-TCP baseline of the tunnel-throughput example; dev-only.

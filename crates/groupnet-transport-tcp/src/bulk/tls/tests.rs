@@ -12,19 +12,19 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use super::*;
 
 /// The credential [`Token`] admits.
-pub(super) const TOKEN: &[u8] = b"letmein";
+const TOKEN: &[u8] = b"letmein";
 
 /// The client address the tests hand to the hub.
-pub(super) const REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
+const REMOTE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
 
-pub(super) fn node(id: &str) -> NodeId {
+fn node(id: &str) -> NodeId {
     NodeId::new(id)
 }
 
 /// Admits a claim only with [`TOKEN`], recording the remote address it saw.
 #[derive(Debug, Default)]
-pub(super) struct Token {
-    pub(super) seen: Mutex<Option<SocketAddr>>,
+struct Token {
+    seen: Mutex<Option<SocketAddr>>,
 }
 
 impl Admission for Token {
@@ -46,19 +46,6 @@ impl Admission for Token {
     }
 }
 
-/// Accepts every claim under another identity.
-#[derive(Debug)]
-pub(super) struct Rename;
-
-impl Admission for Rename {
-    fn admit<'a>(
-        &'a self,
-        _request: JoinRequest<'a>,
-    ) -> LinkFuture<'a, Result<AcceptedPeer, AdmissionError>> {
-        Box::pin(async { Ok(AcceptedPeer::new(NodeId::new("someone-else"))) })
-    }
-}
-
 /// A client stream past TLS and admission, or the error that stopped it.
 type Dialed = io::Result<tokio_rustls::client::TlsStream<DuplexStream>>;
 
@@ -72,14 +59,18 @@ type Admitted = io::Result<(
 async fn client(io: DuplexStream, key: &TcpTlsKey, pin: &TcpTlsPublicKey) -> Dialed {
     let provider = session::provider();
     let mut stream = session::connect(io, &provider, key, pin, REMOTE.ip()).await?;
-    handshake::dial(&mut stream, &node("client"), TOKEN, &node("hub")).await?;
+    HANDSHAKE
+        .dial(&mut stream, &node("client"), TOKEN, &node("hub"))
+        .await?;
     Ok(stream)
 }
 
 async fn hub(io: DuplexStream, key: &TcpTlsKey, admission: &dyn Admission) -> Admitted {
     let acceptor = session::acceptor(&session::provider(), key)?;
     let (mut stream, client_key) = session::accept(io, &acceptor).await?;
-    let from = handshake::accept(&mut stream, &node("hub"), admission, Some(REMOTE)).await?;
+    let from = HANDSHAKE
+        .accept(&mut stream, &node("hub"), Some(admission), Some(REMOTE))
+        .await?;
     Ok((from, client_key, stream))
 }
 
@@ -192,7 +183,9 @@ async fn admission_refusals_reach_the_client_over_tls() {
                 REMOTE.ip(),
             )
             .await?;
-            handshake::dial(&mut stream, &node("client"), b"guess", &node("hub")).await
+            HANDSHAKE
+                .dial(&mut stream, &node("client"), b"guess", &node("hub"))
+                .await
         },
         hub(far, &hub_key, &policy),
     );

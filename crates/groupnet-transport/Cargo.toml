@@ -14,7 +14,7 @@ repository.workspace = true
 # writer; it needs only Tokio's I/O traits (no runtime features).
 framing = ["dep:zerocopy", "dep:tokio"]
 # `bulk` adds the data-plane stream trait + framing and pulls its deps.
-bulk = ["framing", "dep:futures-util"]
+bulk = ["framing", "dep:futures-util", "tokio/io-util"]
 # Object-safe link initialization with statically dispatched, bounded I/O workers.
 link = [
     "dep:tokio", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros",
@@ -37,7 +37,7 @@ aws-lc-rs = { workspace = true, optional = true }
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
 # Pins `QueueCapacity::MAX` to the semaphore limit it restates.
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }
 
 [lints]
 workspace = true

@@ -98,6 +98,10 @@ ordered, through `groupnet-rpc`.
   `TcpBulkTransport<TcpTls>` (feature `tls`) is the data plane for clients
   over a network, section 3.1.
 
+The admission exchange of both is one (`bulk::AdmissionHandshake`, which a
+transport of an application can run too); each carrier has its own magic, so
+two carriers refuse each other.
+
 A dial that fails says why in terms every binding shares: `DialError`
 (`groupnet_transport::bulk`) with a `DialErrorKind`: `UnknownPeer`,
 `NameNotFound`, `Refused`, `TimedOut`, `WrongPeer`, `CredentialRefused` or

@@ -3,7 +3,7 @@
 //!
 //! Every connection is TLS 1.3 with mutual authentication by RFC 7250 raw
 //! public keys (see `session`), then an admission exchange inside TLS (`GNBT`,
-//! see `handshake`):
+//! see [`AdmissionHandshake`]):
 //!
 //! 1. The client dials with a key it generated for this one connection and
 //!    accepts only the hub key it pinned for the hub's [`NodeId`].
@@ -23,7 +23,6 @@
 //! hello, and a plain endpoint refuses its TLS handshake.
 
 mod config;
-mod handshake;
 mod key;
 mod session;
 
@@ -34,7 +33,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use groupnet_core::NodeId;
-use groupnet_transport::bulk::BulkTransport;
+use groupnet_transport::bulk::{AdmissionHandshake, BulkTransport};
 use rustls::crypto::CryptoProvider;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -49,6 +48,10 @@ use super::accept::{Bounds, Listener};
 use super::endpoint::{PeerEndpoint, Peers};
 use super::{Identity, TcpBulkTransport, TcpHostEndpointError};
 use crate::handshake::check_id;
+
+/// The admission exchange inside TLS. Neither the claim nor the credential is
+/// visible on the network, and the credential reaches only the pinned hub.
+const HANDSHAKE: AdmissionHandshake = AdmissionHandshake::new(*b"GNBT");
 
 /// The TLS mode of a [`TcpBulkTransport`] (feature `tls`): mutually
 /// authenticated TLS 1.3 with per-connection client keys pinned at admission.
@@ -178,13 +181,14 @@ impl TcpBulkTransport<TcpTls> {
                 let admission = admission.clone();
                 async move {
                     let (mut stream, peer_key) = session::accept(sock, &acceptor).await?;
-                    let from = handshake::accept(
-                        &mut stream,
-                        &identity.local,
-                        admission.as_ref(),
-                        Some(remote),
-                    )
-                    .await?;
+                    let from = HANDSHAKE
+                        .accept(
+                            &mut stream,
+                            &identity.local,
+                            Some(admission.as_ref()),
+                            Some(remote),
+                        )
+                        .await?;
                     let stream = TcpTlsStream {
                         stream: TlsStream::Server(stream),
                         peer_key,
@@ -281,7 +285,9 @@ impl BulkTransport for TcpBulkTransport<TcpTls> {
             .dialed(async {
                 let mut stream =
                     session::connect(sock, &self.mode.provider, &key, &hub.key, remote).await?;
-                handshake::dial(&mut stream, &identity.local, &self.mode.credential, to).await?;
+                HANDSHAKE
+                    .dial(&mut stream, &identity.local, &self.mode.credential, to)
+                    .await?;
                 Ok(stream)
             })
             .await?;

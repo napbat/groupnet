@@ -1,14 +1,21 @@
-use groupnet_transport::admission::{AcceptedPeer, AdmissionError};
-use groupnet_transport::link::LinkFuture;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+use std::net::Ipv4Addr;
+
+use tokio::io::{DuplexStream, duplex};
 
 use super::*;
+use crate::admission::{AcceptedPeer, AdmissionError};
+use crate::link::LinkFuture;
+
+const HANDSHAKE: AdmissionHandshake = AdmissionHandshake::new(*b"GNIB");
+
+/// The dialer's address the tests hand to the acceptor.
+const REMOTE: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 40_000);
 
 fn node(id: &str) -> NodeId {
     NodeId::new(id)
 }
 
-/// Admits a claim only with the expected credential.
+/// Admits a claim only with the expected credential, from [`REMOTE`].
 #[derive(Debug)]
 struct Token(&'static [u8]);
 
@@ -19,7 +26,7 @@ impl Admission for Token {
     ) -> LinkFuture<'a, Result<AcceptedPeer, AdmissionError>> {
         Box::pin(async move {
             request.validate()?;
-            if request.credential == self.0 {
+            if request.credential == self.0 && request.remote == Some(REMOTE) {
                 Ok(AcceptedPeer::new(request.claimed.clone()))
             } else {
                 Err(AdmissionError::CredentialRejected {
@@ -51,7 +58,7 @@ async fn dialing(
     credential: &[u8],
     peer: NodeId,
 ) -> io::Result<DuplexStream> {
-    dial(&mut sock, &local, credential, &peer).await?;
+    HANDSHAKE.dial(&mut sock, &local, credential, &peer).await?;
     Ok(sock)
 }
 
@@ -60,7 +67,9 @@ async fn accepting(
     local: NodeId,
     admission: Option<&dyn Admission>,
 ) -> io::Result<(NodeId, DuplexStream)> {
-    let from = accept(&mut sock, &local, admission).await?;
+    let from = HANDSHAKE
+        .accept(&mut sock, &local, admission, Some(REMOTE))
+        .await?;
     Ok((from, sock))
 }
 
@@ -192,7 +201,7 @@ async fn another_magic_or_version_is_invalid_data() {
 #[tokio::test]
 async fn oversized_or_empty_fields_fail_before_allocation() {
     let hello = [b'G', b'N', b'I', b'B', VERSION];
-    let over_id = u32::try_from(MAX_ID + 1).expect("fits");
+    let over_id = u32::try_from(MAX_NODE_ID_BYTES + 1).expect("fits");
     let over_credential = u32::try_from(MAX_CREDENTIAL_BYTES + 1).expect("fits");
     let cases: [Vec<u8>; 4] = [
         [&hello[..], &over_id.to_be_bytes()].concat(),
@@ -213,7 +222,7 @@ async fn oversized_or_empty_fields_fail_before_allocation() {
 
 #[tokio::test]
 async fn ids_and_credentials_at_their_bounds_are_admitted() {
-    let long = "x".repeat(MAX_ID);
+    let long = "x".repeat(MAX_NODE_ID_BYTES);
     let credential = vec![9; MAX_CREDENTIAL_BYTES];
     let (near, far) = duplex(4096);
     let (dialer, acceptor) = tokio::join!(

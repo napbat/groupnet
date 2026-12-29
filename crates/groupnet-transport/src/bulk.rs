@@ -23,7 +23,11 @@
 //!   [`BulkTransport`] into `connect` / `accept`
 //!   returning framed [`DataStream`]s.
 //! * [`DialError`] — why a dial gave no stream, in terms every binding shares.
+//! * `AdmissionHandshake` (with feature `link`) — the exchange by which a
+//!   binding attributes a connection to a claimed id under a policy.
 
+#[cfg(feature = "link")]
+mod admitted;
 mod dial;
 mod framing;
 
@@ -34,6 +38,8 @@ use std::sync::Arc;
 use futures_util::io::{AsyncRead, AsyncWrite};
 use groupnet_core::NodeId;
 
+#[cfg(feature = "link")]
+pub use admitted::AdmissionHandshake;
 pub use dial::{DialError, DialErrorKind};
 pub use framing::DataStream;
 
