@@ -88,6 +88,7 @@ impl Pair {
                 inner: net.endpoint(NodeId::new("c")),
                 dead: dead.clone(),
                 slow,
+                crossed: Arc::default(),
             }),
             RpcConfig {
                 keepalive: client,

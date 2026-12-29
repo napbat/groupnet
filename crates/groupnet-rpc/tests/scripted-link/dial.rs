@@ -20,6 +20,7 @@ async fn cause(dead: bool) -> DialError {
         inner: MemBulkNet::new().endpoint(NodeId::new("c")),
         slow: false,
         dead: Arc::new(AtomicBool::new(dead)),
+        crossed: Arc::default(),
     }));
     let answer = client
         .call(&NodeId::new("nobody"), Bytes::new(), Duration::from_secs(5))

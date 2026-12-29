@@ -33,6 +33,7 @@ async fn a_frame_that_crosses_for_longer_than_the_idle_timeout_arrives() {
         inner: net.endpoint(NodeId::new("c")),
         slow: true,
         dead: Arc::default(),
+        crossed: Arc::default(),
     }));
 
     let payload = Bytes::from(vec![7; CHUNK * TICKS as usize]);

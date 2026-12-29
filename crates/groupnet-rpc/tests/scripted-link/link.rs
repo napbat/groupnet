@@ -5,8 +5,8 @@
 use std::fmt;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
@@ -27,6 +27,14 @@ pub(crate) struct Scripted {
     pub(crate) slow: bool,
     /// Once set, writes vanish, nothing arrives, and nobody is told.
     pub(crate) dead: Arc<AtomicBool>,
+    pub(crate) crossed: Arc<Mutex<Crossed>>,
+}
+
+/// Every byte that crossed the link.
+#[derive(Debug, Default)]
+pub(crate) struct Crossed {
+    pub(crate) to_server: Vec<u8>,
+    pub(crate) to_client: Vec<u8>,
 }
 
 /// The carrier's own error.
@@ -73,6 +81,7 @@ impl BulkTransport for Scripted {
         Ok(Link {
             inner,
             dead: self.dead.clone(),
+            crossed: self.crossed.clone(),
             read: tick(),
             write: tick(),
         })
@@ -90,6 +99,7 @@ type Tick = Option<Pin<Box<Sleep>>>;
 pub(crate) struct Link {
     inner: <MemBulkTransport as BulkTransport>::Stream,
     dead: Arc<AtomicBool>,
+    crossed: Arc<Mutex<Crossed>>,
     read: Tick,
     write: Tick,
 }
@@ -123,6 +133,10 @@ impl AsyncRead for Link {
         let len = ready!(carried(&mut link.read, cx, buf.len()));
         let read = ready!(Pin::new(&mut link.inner).poll_read(cx, &mut buf[..len]));
         carry_next(&mut link.read);
+        if let Ok(read) = read {
+            let mut crossed = link.crossed.lock().expect("record");
+            crossed.to_client.extend_from_slice(&buf[..read]);
+        }
         Poll::Ready(read)
     }
 }
@@ -141,6 +155,10 @@ impl AsyncWrite for Link {
         let len = ready!(carried(&mut link.write, cx, buf.len()));
         let written = ready!(Pin::new(&mut link.inner).poll_write(cx, &buf[..len]));
         carry_next(&mut link.write);
+        if let Ok(written) = written {
+            let mut crossed = link.crossed.lock().expect("record");
+            crossed.to_server.extend_from_slice(&buf[..written]);
+        }
         Poll::Ready(written)
     }
 
