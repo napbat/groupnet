@@ -10,13 +10,12 @@
 use std::io;
 
 use groupnet_core::NodeId;
+use groupnet_transport::framing::LengthHeader;
 #[cfg(feature = "msg")]
-use groupnet_transport::framing::write_vectored;
-use groupnet_transport::framing::{LengthHeader, read_field};
+use groupnet_transport::framing::{read_field, read_id, write_vectored};
 use groupnet_transport::{MAX_NODE_ID_BYTES, validate_node_id};
-use tokio::io::AsyncRead;
 #[cfg(feature = "msg")]
-use tokio::io::AsyncWrite;
+use tokio::io::{AsyncRead, AsyncWrite};
 #[cfg(feature = "msg")]
 use zerocopy::IntoBytes;
 
@@ -70,24 +69,6 @@ pub(crate) async fn write_intro(
     .await
 }
 
-/// Decodes a node id body: nonempty UTF-8 within the identity bound.
-pub(crate) fn decode_id(bytes: Vec<u8>) -> io::Result<NodeId> {
-    if bytes.is_empty() || bytes.len() > MAX_NODE_ID_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "handshake id outside the identity bound",
-        ));
-    }
-    String::from_utf8(bytes)
-        .map(NodeId::new)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "handshake id not utf-8"))
-}
-
-/// Reads the peer's handshake node id.
-pub(crate) async fn read_id(sock: &mut (impl AsyncRead + Unpin)) -> io::Result<NodeId> {
-    decode_id(read_field(sock, MAX_NODE_ID_BYTES).await?)
-}
-
 /// Reads an intro address field: UTF-8 of at most [`MAX_ADDR_LEN`] bytes,
 /// empty meaning "nothing dialable to advertise".
 #[cfg(feature = "msg")]
@@ -105,7 +86,7 @@ pub(crate) async fn read_intro(
     Ok((id, read_addr(sock).await?))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "msg"))]
 mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::net::{TcpListener, TcpStream};
@@ -175,33 +156,6 @@ mod tests {
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         }
         assert_eq!(sink, Vec::<u8>::new());
-    }
-
-    /// A length prefix past the cap is rejected on the prefix alone — the
-    /// reader never allocates the advertised body — and so is an empty id.
-    #[tokio::test]
-    async fn oversized_or_empty_ids_are_rejected() {
-        for len in [MAX_NODE_ID_BYTES + 1, 0] {
-            let (mut dialer, mut acceptor) = pair().await;
-            let len = u32::try_from(len).expect("fits in u32");
-            dialer.write_all(&len.to_be_bytes()).await.expect("write");
-
-            let err = read_id(&mut acceptor).await.expect_err("id rejected");
-            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        }
-    }
-
-    /// Non-UTF-8 bytes are a protocol error, not a lossy conversion.
-    #[tokio::test]
-    async fn a_non_utf8_id_is_rejected() {
-        let (mut dialer, mut acceptor) = pair().await;
-        dialer.write_all(&2u32.to_be_bytes()).await.expect("write");
-        dialer.write_all(&[0xff, 0xfe]).await.expect("write");
-
-        let err = read_id(&mut acceptor)
-            .await
-            .expect_err("non-utf8 id rejected");
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
     /// The field layout is a big-endian u32 length then the bytes.

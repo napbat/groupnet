@@ -34,9 +34,9 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use groupnet_core::NodeId;
-use groupnet_transport::QueueCapacity;
 use groupnet_transport::admission::Admission;
 use groupnet_transport::bulk::{AdmissionHandshake, BulkTransport, DialError, DialErrorKind};
+use groupnet_transport::{MAX_NODE_ID_BYTES, QueueCapacity, validate_node_id};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
@@ -45,7 +45,7 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
 pub use config::{IpcBulkConfig, IpcBulkConfigError, IpcBulkDialConfig};
 
-use crate::ipc::{IpcAddress, IpcPeerError, frame, platform};
+use crate::ipc::{IpcAddress, IpcPeerError, platform};
 
 /// The exchange that opens every connection.
 const HANDSHAKE: AdmissionHandshake = AdmissionHandshake::new(*b"GNIB");
@@ -168,7 +168,7 @@ impl IpcBulkTransport {
     ///
     /// # Errors
     /// Returns `InvalidInput` carrying the
-    /// [`NodeIdError`](crate::NodeIdError) for an empty or over-64-byte id, an
+    /// [`NodeIdError`](crate::NodeIdError) for an empty or too long id, an
     /// address rejected with its [`IpcAddressError`](crate::IpcAddressError),
     /// an error for a missing Tokio runtime, and any native listener error
     /// (an occupied address among them).
@@ -188,7 +188,7 @@ impl IpcBulkTransport {
         config: IpcBulkConfig,
     ) -> io::Result<Self> {
         config.validate()?;
-        frame::validate_id(&local)?;
+        validate_node_id(&local, MAX_NODE_ID_BYTES)?;
         tokio::runtime::Handle::try_current()
             .map_err(|_| io::Error::other("IPC bulk requires a Tokio runtime"))?;
         let listener = platform::Listener::bind(address, config.max_connections.get())?;
@@ -222,11 +222,11 @@ impl IpcBulkTransport {
     ///
     /// # Errors
     /// Returns `InvalidInput` carrying the [`IpcBulkConfigError`] or the
-    /// [`NodeIdError`](crate::NodeIdError) for an empty or over-64-byte id,
+    /// [`NodeIdError`](crate::NodeIdError) for an empty or too long id,
     /// before any endpoint exists.
     pub fn dial_only(local: NodeId, config: IpcBulkDialConfig) -> io::Result<Self> {
         config.validate()?;
-        frame::validate_id(&local)?;
+        validate_node_id(&local, MAX_NODE_ID_BYTES)?;
         Ok(Self {
             identity: Arc::new(Identity {
                 local,
@@ -263,13 +263,13 @@ impl IpcBulkTransport {
     ///
     /// # Errors
     /// Returns `InvalidInput` carrying the [`IpcPeerError`] for an empty or
-    /// over-64-byte id, an address that breaks the platform's local-only rules
+    /// too long id, an address that breaks the platform's local-only rules
     /// or this endpoint's own id, and records nothing.
     ///
     /// # Panics
     /// If the address book was poisoned by a panic in another thread.
     pub fn register_peer(&self, node: NodeId, address: IpcAddress) -> io::Result<()> {
-        frame::validate_id(&node).map_err(IpcPeerError::Identity)?;
+        validate_node_id(&node, MAX_NODE_ID_BYTES).map_err(IpcPeerError::Identity)?;
         platform::validate_address(&address).map_err(IpcPeerError::Address)?;
         if node == self.identity.local {
             return Err(IpcPeerError::Local.into());

@@ -26,11 +26,9 @@ library responsibilities even when the application accepts everyone.
 Managed direct TCP reserves `TcpAdmissionConfig::max_pending` handshake slots
 **per direction**: inbound and outbound work each have that bound, including
 application policy work. Outbound saturation therefore cannot consume the slots
-needed to resolve simultaneous inbound dials, even at a one-slot setting. When
-every inbound slot is taken, an address that holds more than `pending_share` of
-them gives its oldest one up to a new socket, else the oldest handshake of all
-does once it is older than a fifth of the handshake
-deadline. One that the policy judges stays. Both
+needed to resolve simultaneous inbound dials, even at a one-slot setting. When every
+inbound slot is taken, an older pending one gives way by the rule for pending
+handshakes in the documentation of `groupnet-transport-tcp`. Both
 directions retain the configured handshake deadline and shutdown cancellation.
 
 Managed IPC (`IpcLink`, `IpcTransport::bind_admitted`) follows the same
@@ -132,7 +130,7 @@ MTU are nonzero by type; `LinkConfig::validate_for(&local)` rejects an
 invalid, duplicated or local peer identity), the identity of a provider built
 for one (a memory endpoint, a native punch configuration) against the binding
 node, and each configured peer endpoint. IPC also checks every peer against
-its 64-byte identity bound, `max_peers` and the platform address rules
+the shared identity bound, `max_peers` and the platform address rules
 `register_peer` enforces, then opens its listener with that validated peer
 book already in place instead of registering the peers again. A failure is
 `InvalidInput` carrying the typed error (`LinkConfigError`, `LinkBindError`

@@ -23,9 +23,12 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::{error, fmt};
 
+use groupnet_core::NodeId;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use zerocopy::byteorder::big_endian::U32;
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned};
+
+use crate::identity::{MAX_NODE_ID_BYTES, validate_node_id};
 
 /// The largest frame payload any length-prefixed stream protocol accepts:
 /// 256 MiB. Per-protocol and per-operation limits may only be smaller.
@@ -134,6 +137,29 @@ pub async fn read_body(
     let mut bytes = vec![0; header.length_within(max_bytes)?];
     stream.read_exact(&mut bytes).await?;
     Ok(bytes)
+}
+
+/// Reads one field that holds a node id ([`read_field`], [`decode_id`]).
+///
+/// # Errors
+/// As those two.
+pub async fn read_id(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<NodeId> {
+    decode_id(read_field(stream, MAX_NODE_ID_BYTES).await?)
+}
+
+/// The node id that a peer sent as `bytes`: UTF-8 within the identity bound of
+/// every adapter ([`MAX_NODE_ID_BYTES`]).
+///
+/// # Errors
+/// `InvalidData` carrying the [`NodeIdError`](crate::NodeIdError) or the
+/// [`FromUtf8Error`](std::string::FromUtf8Error).
+pub fn decode_id(bytes: Vec<u8>) -> io::Result<NodeId> {
+    let id = String::from_utf8(bytes)
+        .map(NodeId::new)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    validate_node_id(&id, MAX_NODE_ID_BYTES)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(id)
 }
 
 /// Why a frame length or a frame limit was refused.

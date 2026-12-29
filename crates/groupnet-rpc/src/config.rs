@@ -102,6 +102,23 @@ fn check_timer<E>(value: Duration, zero: E, above_max: fn(Duration) -> E) -> Res
     Ok(())
 }
 
+/// How long an end with the default [`Keepalive`] reads nothing before it asks.
+/// A question is a few bytes, so one each 15 s costs a quiet link nothing.
+const DEFAULT_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+/// How long an end with the default [`Keepalive`] waits for an answer: two
+/// intervals. A transport repeats a lost packet several times within 30 s, so a
+/// link that loses a few packets keeps its connection.
+const DEFAULT_KEEPALIVE_TIMEOUT: Duration = DEFAULT_KEEPALIVE_INTERVAL.saturating_mul(2);
+
+/// Calls that a default client has in flight to one peer, and so the calls that
+/// a default server lets wait on one connection: a client within its own limit
+/// is never refused for its number of calls.
+const DEFAULT_IN_FLIGHT: QueueCapacity = QueueCapacity::of(1024);
+
+/// Handlers that a default server runs at once for one connection.
+const DEFAULT_HANDLERS: QueueCapacity = QueueCapacity::of(64);
+
 /// When one end of a connection gives up a peer that gives no sign of life.
 ///
 /// Each end chooses for itself, and the choice works the same over every
@@ -179,8 +196,8 @@ impl Default for Keepalive {
     /// Asks after 15 s and gives up 30 s later.
     fn default() -> Self {
         Self {
-            interval: Duration::from_secs(15),
-            timeout: Duration::from_secs(30),
+            interval: DEFAULT_KEEPALIVE_INTERVAL,
+            timeout: DEFAULT_KEEPALIVE_TIMEOUT,
         }
     }
 }
@@ -242,7 +259,7 @@ impl Default for RpcConfig {
             connect_timeout: Duration::from_secs(3),
             idle_timeout: Duration::from_secs(60),
             max_frame_bytes: FrameLimit::DEFAULT,
-            max_in_flight_per_peer: QueueCapacity::of(1024),
+            max_in_flight_per_peer: DEFAULT_IN_FLIGHT,
             max_peers: QueueCapacity::of(1024),
             subscription_window: NonZeroU32::new(32).expect("32 is nonzero"),
             max_subscriptions_per_peer: QueueCapacity::of(64),
@@ -291,12 +308,15 @@ pub struct CallLine {
 }
 
 impl Default for CallLine {
-    /// 1024 calls, as many as a default client has in flight, and 1 GiB, as
-    /// much as 64 handlers hold with the default frame limit.
+    /// As many calls as a default client has in flight (1024), and as many
+    /// bytes as the handlers of a default connection hold (1 GiB).
     fn default() -> Self {
+        const BYTES: NonZeroUsize =
+            NonZeroUsize::new(DEFAULT_HANDLERS.get() * FrameLimit::DEFAULT.get())
+                .expect("a handler holds at least one byte");
         Self {
-            calls: QueueCapacity::of(1024),
-            bytes: NonZeroUsize::new(1 << 30).expect("1 GiB is nonzero"),
+            calls: DEFAULT_IN_FLIGHT,
+            bytes: BYTES,
         }
     }
 }
@@ -358,7 +378,7 @@ impl Default for RpcServerConfig {
     fn default() -> Self {
         Self {
             max_frame_bytes: FrameLimit::DEFAULT,
-            max_concurrent_per_connection: QueueCapacity::of(64),
+            max_concurrent_per_connection: DEFAULT_HANDLERS,
             waiting: Some(CallLine::default()),
             max_connections: QueueCapacity::of(1024),
             idle_timeout: Duration::from_secs(120),

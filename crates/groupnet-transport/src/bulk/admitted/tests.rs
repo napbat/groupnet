@@ -3,6 +3,7 @@ use std::net::Ipv4Addr;
 use tokio::io::{DuplexStream, duplex};
 
 use super::*;
+use crate::MAX_NODE_ID_BYTES;
 use crate::admission::{AcceptedPeer, AdmissionError};
 use crate::link::LinkFuture;
 

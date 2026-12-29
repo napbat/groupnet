@@ -31,7 +31,7 @@ async fn a_static_introduction_is_refused_on_its_magic() {
 
 #[tokio::test]
 async fn oversized_fields_are_refused_before_their_bodies_arrive() {
-    let too_long_id = u32::try_from(MAX_ID + 1).unwrap();
+    let too_long_id = u32::try_from(MAX_NODE_ID_BYTES + 1).unwrap();
     let too_long_credential = u32::try_from(MAX_CREDENTIAL_BYTES + 1).unwrap();
     for (id, credential) in [(too_long_id, 0), (1, too_long_credential)] {
         let (mut dialer, mut acceptor) = duplex(64);
@@ -48,21 +48,9 @@ async fn oversized_fields_are_refused_before_their_bodies_arrive() {
 }
 
 #[tokio::test]
-async fn empty_and_non_utf8_identities_are_refused() {
-    for body in [&[][..], &[0xff, 0xfe][..]] {
-        let (mut dialer, mut acceptor) = duplex(64);
-        let length = u32::try_from(body.len()).unwrap();
-        dialer.write_all(&length.to_be_bytes()).await.unwrap();
-        dialer.write_all(body).await.unwrap();
-        let error = read_id(&mut acceptor).await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    }
-}
-
-#[tokio::test]
 async fn identities_outside_the_bound_are_never_written() {
     let mut sink = Vec::new();
-    for id in [String::new(), "x".repeat(MAX_ID + 1)] {
+    for id in [String::new(), "x".repeat(MAX_NODE_ID_BYTES + 1)] {
         let error = write_id(&mut sink, &NodeId::new(id.clone()))
             .await
             .unwrap_err();

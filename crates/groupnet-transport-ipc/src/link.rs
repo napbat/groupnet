@@ -28,7 +28,7 @@ const MTU: NonZeroUsize = NonZeroUsize::new(MAX_FRAME).unwrap();
 /// Binding validates everything once, before it opens the listener: the
 /// link's peers through [`LinkConfig::validate_for`], the [`IpcConfig`], the
 /// credential, the local identity, and every peer as
-/// [`IpcTransport::register_peer`] would check it (the 64-byte IPC identity
+/// [`IpcTransport::register_peer`] would check it (the shared identity
 /// bound, `max_peers` and the platform address). A failure is `InvalidInput`
 /// carrying the typed cause
 /// ([`LinkConfigError`](groupnet_transport::link::LinkConfigError),

@@ -7,8 +7,8 @@ use std::time::Duration;
 use groupnet_core::NodeId;
 use groupnet_network::{RoutedSendError, Router};
 use groupnet_testkit::cluster::eventually_within;
-use groupnet_transport::Transport;
 use groupnet_transport::link::{LinkConfigError, LinkLifecycle, LinkProvider};
+use groupnet_transport::{MAX_NODE_ID_BYTES, Transport};
 // The adapter re-exports the shared types its own signatures name.
 use groupnet_transport_ipc::{
     IpcAddress, IpcAddressError, IpcConfig, IpcConfigError, IpcLink, IpcPeerError, IpcSendError,
@@ -153,10 +153,16 @@ async fn bounded_peer_book_and_node_ids() {
     assert!(matches!(
         peer_error(
             transport
-                .register_peer(NodeId::new("x".repeat(65)), address.ipc.clone())
+                .register_peer(
+                    NodeId::new("x".repeat(MAX_NODE_ID_BYTES + 1)),
+                    address.ipc.clone()
+                )
                 .unwrap_err()
         ),
-        IpcPeerError::Identity(NodeIdError::TooLong { len: 65, max: 64 })
+        IpcPeerError::Identity(NodeIdError::TooLong {
+            max: MAX_NODE_ID_BYTES,
+            ..
+        })
     ));
     assert!(matches!(
         peer_error(
@@ -172,7 +178,9 @@ async fn bounded_peer_book_and_node_ids() {
         .unwrap();
     transport.close().await;
     assert!(IpcTransport::bind(NodeId::new(""), &address.ipc).is_err());
-    assert!(IpcTransport::bind(NodeId::new("x".repeat(65)), &address.ipc).is_err());
+    assert!(
+        IpcTransport::bind(NodeId::new("x".repeat(MAX_NODE_ID_BYTES + 1)), &address.ipc).is_err()
+    );
 }
 
 #[cfg(unix)]
@@ -244,7 +252,6 @@ async fn malformed_introductions_and_oversize_lengths_are_closed() {
     for invalid in [
         b"NOPE\x01x".as_slice(),
         b"GNI1\x00".as_slice(),
-        b"GNI1\x41".as_slice(),
         b"GNI1\x01\xff".as_slice(),
     ] {
         let mut stream = raw_connect(&address.ipc).await;
@@ -548,16 +555,7 @@ async fn provider_preflights_every_peer_before_opening_a_listener() {
         ..IpcConfig::default()
     };
     let malformed = PeerEndpoint::new(NodeId::new("a"), malformed_address());
-    let ipc_cases: [(IpcLink, PeerCheck); 3] = [
-        (
-            IpcLink::new(address.ipc.clone(), vec![peer(&"x".repeat(65))]),
-            |error| {
-                matches!(
-                    error,
-                    IpcPeerError::Identity(NodeIdError::TooLong { len: 65, max: 64 })
-                )
-            },
-        ),
+    let ipc_cases: [(IpcLink, PeerCheck); 2] = [
         (
             IpcLink::new(address.ipc.clone(), vec![peer("a"), peer("b")]).with_config(one_peer),
             |error| matches!(error, IpcPeerError::PeerLimit { max_peers } if *max_peers == NonZeroUsize::MIN),

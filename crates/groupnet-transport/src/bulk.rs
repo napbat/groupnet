@@ -22,6 +22,7 @@
 //! * [`DataPlane`] — a small handle that turns a bound
 //!   [`BulkTransport`] into `connect` / `accept`
 //!   returning framed [`DataStream`]s.
+//! * [`OneStream`] — a [`BulkTransport`] over one stream that is open already.
 //! * [`DialError`] — why a dial gave no stream, in terms every binding shares.
 //! * `AdmissionHandshake` (with feature `link`) — the exchange by which a
 //!   binding attributes a connection to a claimed id under a policy.
@@ -30,6 +31,7 @@
 mod admitted;
 mod dial;
 mod framing;
+mod one_stream;
 
 use std::fmt;
 use std::future::Future;
@@ -42,6 +44,7 @@ use groupnet_core::NodeId;
 pub use admitted::AdmissionHandshake;
 pub use dial::{DialError, DialErrorKind};
 pub use framing::DataStream;
+pub use one_stream::OneStream;
 
 /// A reliable, ordered, bidirectional byte-stream transport — the data plane.
 ///

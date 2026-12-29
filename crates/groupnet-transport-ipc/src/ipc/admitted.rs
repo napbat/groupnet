@@ -13,6 +13,7 @@ use groupnet_core::NodeId;
 use groupnet_transport::admission::{
     AcceptedPeer, Admission, JoinRequest, MAX_CREDENTIAL_BYTES, SessionLease, SessionRegistry,
 };
+use groupnet_transport::framing::read_id;
 use tokio::sync::mpsc;
 
 use super::{Session, State, join, platform};
@@ -185,7 +186,7 @@ impl Managed {
     ) -> io::Result<SessionLease> {
         join::write_hello(stream, &state.local, &self.credential).await?;
         let hello = join::read_hello(stream).await?;
-        let echoed = join::read_id(stream).await?;
+        let echoed = read_id(stream).await?;
         if echoed != state.local || hello.node != *peer {
             return Err(denied());
         }
@@ -237,7 +238,7 @@ impl Managed {
         };
         join::write_hello(stream, &state.local, &self.credential).await?;
         join::write_id(stream, lease.node()).await?;
-        if join::read_id(stream).await? != state.local {
+        if read_id(stream).await? != state.local {
             return Err(denied());
         }
         Ok(Accepted {

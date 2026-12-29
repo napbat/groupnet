@@ -79,6 +79,30 @@
 //! `SessionRegistry` (`link`), and the `rustls` crate, whose error a
 //! `TcpTlsKeyError` carries (`tls`).
 //!
+//! ## Pending handshakes
+//!
+//! A listener that attributes its connections holds a bounded number of them
+//! while their handshakes are pending (`TcpBulkConfig::max_handshakes`,
+//! `TcpTlsConfig::max_handshakes`, `TcpAdmissionConfig::max_pending`). While some
+//! of these places are free, one address may take every one of them. When none
+//! is, a new connection takes the place of
+//!
+//! 1. the oldest one of the address that holds the most, when that is more than
+//!    the share of one address (`handshake_share`, `pending_share`);
+//! 2. else the oldest one of all, once it is stale: older than its deadline
+//!    divided by `STALE_DIVISOR`.
+//!
+//! So silent connections from one address keep nobody else out, and those from
+//! many addresses delay a client by about that time for each full set of places.
+//! A flood that is faster is for the network in front of the listener to stop.
+//! The addresses of one IPv6 /64 count as one (`Source`). A connection that an
+//! admission policy judges, or judged, gives nothing up, so a credential that
+//! works one time is not lost.
+//!
+//! Raise the share where many clients behind one address (a NAT or a proxy) and
+//! other clients connect in the same moment; at the number of places or above
+//! it, the first rule is off.
+//!
 //! [`Transport`]: groupnet_transport::Transport
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -130,6 +154,8 @@ pub use msg::{TcpMsgConfig, TcpMsgConfigError, TcpMsgTransport, TcpRegisterPeerE
 mod link;
 #[cfg(any(feature = "bulk", feature = "link"))]
 mod slots;
+#[cfg(any(feature = "bulk", feature = "link"))]
+pub use slots::{STALE_DIVISOR, Source};
 #[cfg(feature = "msg")]
 mod tasks;
 #[cfg(feature = "connectivity")]

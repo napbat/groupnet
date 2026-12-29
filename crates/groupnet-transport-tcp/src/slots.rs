@@ -8,16 +8,16 @@
 //! only themselves.
 //!
 //! When the slots are spread over many addresses and none is over its share,
-//! the oldest pending handshake gives its slot up once it is stale: older than
-//! one part in [`STALE_DIVISOR`] of the deadline. A handshake that is under way takes a few round trips, and a
-//! silent one lasts until its deadline.
+//! the oldest pending handshake gives its slot up once it is stale
+//! ([`STALE_DIVISOR`]). A handshake that is under way takes a few round trips,
+//! and a silent one lasts until its deadline.
 //!
 //! A handshake whose claim the listener judges, or judged, gives nothing up
 //! ([`Place::settle`]): a policy may use a credential up, and the peer could
 //! not present it again.
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -25,34 +25,46 @@ use groupnet_transport::QueueCapacity;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 
-/// Slots that one address keeps when no slot is free, by default. A host rarely
-/// has more clients that connect in the same moment, and with the default of 64
-/// slots sixteen such hosts fit.
+/// The slots of one listener, by default. Each one is a socket and a task that
+/// wait for a stranger, for a few round trips when the stranger is a peer.
+pub(crate) const DEFAULT_SLOTS: QueueCapacity = QueueCapacity::of(64);
+
+/// Slots that one [`Source`] keeps when no slot is free, by default. A host
+/// rarely has more clients that connect in the same moment, and sixteen such
+/// hosts fit in [`DEFAULT_SLOTS`].
 pub(crate) const DEFAULT_SHARE: QueueCapacity = QueueCapacity::of(4);
 
-/// The part of the handshake deadline after which a pending handshake is stale,
-/// as a divisor: 1 s of the default 5 s. The deadline allows for the slowest
-/// peer. A fifth of it is several round trips even across the world, and leaves
-/// a newcomer the most of its own deadline.
-const STALE_DIVISOR: u32 = 5;
+/// The part of its deadline after which a pending handshake is stale, as a
+/// divisor: a stale one gives its place to a new connection when all places are
+/// taken and no address is over its share.
+///
+/// The deadline allows for the slowest peer. A fifth of it, 1 s of the default
+/// 5 s, is several round trips even across the world, and leaves a newcomer the
+/// most of its own deadline.
+pub const STALE_DIVISOR: u32 = 5;
 
-/// Who connects: an IPv4 address, or the /64 network of an IPv6 address,
-/// because one host commonly chooses among all addresses of its /64.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Source {
-    V4([u8; 4]),
-    V6([u16; 4]),
-}
+/// The bits of an IPv6 address that name its network. The rest is the interface
+/// identifier (RFC 4291, section 2.5.1), which a host chooses freely.
+const NETWORK_BITS: u32 = 64;
+
+/// Who connects from an address, for a limit or a count for each stranger: one
+/// IPv4 address, or the /64 network of an IPv6 address, because one host
+/// commonly chooses among all addresses of its /64. An IPv4 address that is
+/// mapped into IPv6 is that IPv4 address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Source(IpAddr);
 
 impl Source {
-    fn of(address: IpAddr) -> Self {
-        match address.to_canonical() {
-            IpAddr::V4(address) => Self::V4(address.octets()),
+    /// The source of a connection from `address`.
+    #[must_use]
+    pub const fn of(address: IpAddr) -> Self {
+        Self(match address.to_canonical() {
             IpAddr::V6(address) => {
-                let [a, b, c, d, ..] = address.segments();
-                Self::V6([a, b, c, d])
+                let network = address.to_bits() >> NETWORK_BITS << NETWORK_BITS;
+                IpAddr::V6(Ipv6Addr::from_bits(network))
             }
-        }
+            address @ IpAddr::V4(_) => address,
+        })
     }
 }
 

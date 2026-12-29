@@ -2,7 +2,7 @@
 //!
 //! The dialer opens with a hello: the carrier's magic and the version byte
 //! [`VERSION`], then its node id and its credential, each a field prefixed by
-//! the shared big-endian [`LengthHeader`]. Ids are 1 to [`MAX_NODE_ID_BYTES`]
+//! the shared big-endian [`LengthHeader`]. Ids are 1 to [`MAX_NODE_ID_BYTES`](crate::MAX_NODE_ID_BYTES)
 //! bytes, credentials at most [`MAX_CREDENTIAL_BYTES`]; a reader checks each
 //! length before it allocates.
 //!
@@ -20,9 +20,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use super::{DialError, DialErrorKind};
-use crate::MAX_NODE_ID_BYTES;
 use crate::admission::{Admission, JoinRequest, MAX_CREDENTIAL_BYTES};
-use crate::framing::{LengthHeader, read_field, write_vectored};
+use crate::framing::{LengthHeader, read_field, read_id, write_vectored};
 
 /// The exchange's version. A hello with any other version is refused.
 const VERSION: u8 = 1;
@@ -171,17 +170,6 @@ async fn judge(
         ));
     }
     Ok(())
-}
-
-/// Reads one id field: nonempty UTF-8 within the identity bound.
-async fn read_id(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<NodeId> {
-    let bytes = read_field(stream, MAX_NODE_ID_BYTES).await?;
-    if bytes.is_empty() {
-        return Err(invalid("handshake id is empty"));
-    }
-    String::from_utf8(bytes)
-        .map(NodeId::new)
-        .map_err(|_| invalid("handshake id is not UTF-8"))
 }
 
 fn refused(message: &'static str) -> io::Error {

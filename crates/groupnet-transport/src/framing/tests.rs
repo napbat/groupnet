@@ -217,3 +217,15 @@ fn frame_length_errors_convert_at_the_stream_boundary() {
         assert_eq!(io::Error::from(caller).kind(), io::ErrorKind::InvalidInput);
     }
 }
+
+/// An id outside the bound is refused by its length alone, before the reader
+/// waits for its bytes; an empty one and one that is no text are refused too.
+#[tokio::test]
+async fn a_field_that_holds_no_node_id_is_invalid_data() {
+    let long = u32::try_from(MAX_NODE_ID_BYTES + 1).expect("fits");
+    for (length, body) in [(long, &[][..]), (0, &[]), (2, &[0xff, 0xfe])] {
+        let bytes = [&length.to_be_bytes()[..], body].concat();
+        let error = read_id(&mut bytes.as_slice()).await.expect_err("no id");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{bytes:?}");
+    }
+}

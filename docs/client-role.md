@@ -56,7 +56,7 @@ trust boundary (owner-only Unix directories, local-only named pipes), and a
 credential is an application claim, not a cryptographic identity.
 
 Wire, in order (every field is prefixed by the shared big-endian
-`LengthHeader`; ids are at most 64 bytes, credentials at most
+`LengthHeader`; ids are at most `MAX_NODE_ID_BYTES`, credentials at most
 `MAX_CREDENTIAL_BYTES`):
 
 1. Dialer → acceptor: `GNIJ`, id, credential.
@@ -145,7 +145,7 @@ Wire, in order:
    only the hub key it pinned for the dialed `NodeId`; the hub accepts any
    client key (the TLS handshake proves possession).
 2. Client → hub, inside TLS: `GNBT`, version `1`, id, credential (each field
-   prefixed by the shared big-endian `LengthHeader`; ids 1 to 64 bytes,
+   prefixed by the shared big-endian `LengthHeader`; ids 1 to `MAX_NODE_ID_BYTES`,
    credentials at most `MAX_CREDENTIAL_BYTES`, checked before allocation).
 3. The hub refuses its own id, runs its policy with
    `JoinRequest { claimed, credential, remote: Some(addr) }` and requires the

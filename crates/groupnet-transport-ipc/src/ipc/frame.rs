@@ -5,6 +5,7 @@ use std::io;
 use bytes::Bytes;
 use groupnet_core::NodeId;
 use groupnet_transport::framing::write_vectored;
+use groupnet_transport::{MAX_NODE_ID_BYTES, validate_node_id};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zerocopy::byteorder::little_endian::U32;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
@@ -12,8 +13,6 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use super::MAX_FRAME;
 
 const MAGIC: [u8; 4] = *b"GNI1";
-/// Longest identity an IPC introduction or join carries, in bytes.
-pub(crate) const MAX_ID: usize = 64;
 
 #[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned, Clone, Copy, Debug)]
 #[repr(C)]
@@ -28,16 +27,11 @@ struct FrameHeader {
     length: U32,
 }
 
-/// Checks `id` against the 64-byte introduction field.
-pub(crate) fn validate_id(id: &NodeId) -> Result<(), groupnet_transport::NodeIdError> {
-    groupnet_transport::validate_node_id(id, MAX_ID)
-}
-
 pub(super) async fn introduce<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     local: &NodeId,
 ) -> io::Result<NodeId> {
-    validate_id(local)?;
+    validate_node_id(local, MAX_NODE_ID_BYTES)?;
     let len = u8::try_from(local.as_str().len()).map_err(|_| invalid("invalid local ID"))?;
     let header = IntroductionHeader {
         magic: MAGIC,
@@ -51,10 +45,10 @@ pub(super) async fn introduce<S: AsyncRead + AsyncWrite + Unpin>(
     };
     stream.read_exact(header.as_mut_bytes()).await?;
     let len = usize::from(header.id_len);
-    if header.magic != MAGIC || len == 0 || len > MAX_ID {
+    if header.magic != MAGIC || len == 0 || len > MAX_NODE_ID_BYTES {
         return Err(invalid("invalid IPC introduction"));
     }
-    let mut id = [0_u8; MAX_ID];
+    let mut id = [0_u8; MAX_NODE_ID_BYTES];
     stream.read_exact(&mut id[..len]).await?;
     let id = std::str::from_utf8(&id[..len]).map_err(|_| invalid("IPC ID is not UTF-8"))?;
     Ok(NodeId::new(id))

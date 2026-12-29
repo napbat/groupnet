@@ -31,10 +31,9 @@ use std::{error, fmt, io};
 
 use bytes::Bytes;
 use groupnet_core::NodeId;
-use groupnet_transport::NodeIdError;
 use groupnet_transport::admission::{SessionId, SessionRegistry};
 use groupnet_transport::link::{AdmittedInbound, LinkConfig, LinkFuture, LinkLifecycle};
-use groupnet_transport::{Inbound, Transport};
+use groupnet_transport::{Inbound, MAX_NODE_ID_BYTES, NodeIdError, Transport, validate_node_id};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -273,7 +272,7 @@ impl IpcTransport {
     /// the workers.
     ///
     /// # Errors
-    /// Returns an error for empty/over-64-byte node IDs, an address rejected
+    /// Returns an error for empty or too long node IDs, an address rejected
     /// with its [`IpcAddressError`] (malformed, insecure), occupied addresses,
     /// missing Tokio runtime, and native listener failures. Unix callers must
     /// create their own private directory before binding.
@@ -391,7 +390,7 @@ impl IpcTransport {
     /// identity or platform address, the local node or a full peer book, and
     /// fails once the transport is closed.
     pub fn register_peer(&self, node: NodeId, address: IpcAddress) -> io::Result<()> {
-        frame::validate_id(&node).map_err(IpcPeerError::Identity)?;
+        validate_node_id(&node, MAX_NODE_ID_BYTES).map_err(IpcPeerError::Identity)?;
         platform::validate_address(&address).map_err(IpcPeerError::Address)?;
         let state = &self.handle.state;
         if state.cancel.is_cancelled() {
@@ -532,10 +531,10 @@ pub(crate) struct Preflight {
 }
 
 impl Preflight {
-    /// Checks `config` and the local identity's 64-byte IPC bound.
+    /// Checks `config` and the local identity against the shared bound.
     fn new(local: NodeId, config: IpcConfig) -> io::Result<Self> {
         config.validate()?;
-        frame::validate_id(&local)?;
+        validate_node_id(&local, MAX_NODE_ID_BYTES)?;
         Ok(Self {
             local,
             config,
@@ -547,7 +546,7 @@ impl Preflight {
     /// Checks a link's peers for `local` with [`LinkConfig::validate_for`]
     /// (valid, distinct, not local), `config` and the local identity, then
     /// every peer as [`IpcTransport::register_peer`] would on a fresh
-    /// transport: the 64-byte identity bound, `max_peers` and the platform
+    /// transport: the shared identity bound, `max_peers` and the platform
     /// address. `addresses[i]` belongs to `link.peers[i]`.
     pub(crate) fn for_link(
         local: NodeId,
@@ -564,7 +563,7 @@ impl Preflight {
             .into());
         }
         for (peer, address) in link.peers.iter().zip(addresses) {
-            frame::validate_id(peer).map_err(IpcPeerError::Identity)?;
+            validate_node_id(peer, MAX_NODE_ID_BYTES).map_err(IpcPeerError::Identity)?;
             platform::validate_address(&address).map_err(IpcPeerError::Address)?;
             preflight.peers.insert(peer.clone(), address);
         }
@@ -577,7 +576,8 @@ impl Preflight {
 /// feature `bulk`, of an `IpcBulkTransport`).
 #[derive(Debug)]
 pub enum IpcPeerError {
-    /// The peer's identity is empty or longer than the 64-byte IPC bound.
+    /// The peer's identity is empty or longer than
+    /// [`MAX_NODE_ID_BYTES`].
     Identity(NodeIdError),
     /// The peer's address breaks the platform's local-only rules.
     Address(IpcAddressError),

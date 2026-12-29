@@ -10,10 +10,10 @@ use std::time::Duration;
 use groupnet_core::NodeId;
 use groupnet_rpc::{DialErrorKind, RpcClient, RpcError, RpcServer};
 use groupnet_testkit::cluster::eventually_within;
-use groupnet_transport::Bytes;
 use groupnet_transport::admission::{AcceptedPeer, AdmissionError, JoinRequest};
 use groupnet_transport::bulk::{BulkTransport, DataPlane};
 use groupnet_transport::link::LinkFuture;
+use groupnet_transport::{Bytes, MAX_NODE_ID_BYTES};
 // The adapter re-exports the shared types its own signatures name.
 use groupnet_transport_ipc::{
     Admission, IpcAddress, IpcAddressError, IpcBulkConfig, IpcBulkConfigError, IpcBulkDialConfig,
@@ -364,7 +364,7 @@ async fn binders_validate_everything_before_binding() {
         kind_of::<IpcBulkConfigError>(&error),
         Some(&IpcBulkConfigError::ZeroHandshakeTimeout)
     );
-    for id in [String::new(), "x".repeat(65)] {
+    for id in [String::new(), "x".repeat(MAX_NODE_ID_BYTES + 1)] {
         let error = IpcBulkTransport::bind(NodeId::new(id), &address.ipc).expect_err("bad id");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(kind_of::<NodeIdError>(&error).is_some(), "{error}");
@@ -404,7 +404,10 @@ fn register_peer_names_each_rejection() {
         .expect("valid client");
     let address = Address::new();
     let error = client
-        .register_peer(NodeId::new("x".repeat(65)), address.ipc.clone())
+        .register_peer(
+            NodeId::new("x".repeat(MAX_NODE_ID_BYTES + 1)),
+            address.ipc.clone(),
+        )
         .expect_err("long id");
     assert!(matches!(
         kind_of::<IpcPeerError>(&error),

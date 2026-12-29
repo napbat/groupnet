@@ -29,11 +29,11 @@ use std::io;
 use groupnet_core::NodeId;
 use groupnet_transport::auth::{ClusterSecret, NONCE_LEN, TAG_LEN, fresh_nonce};
 use groupnet_transport::bulk::{DialError, DialErrorKind};
-use groupnet_transport::framing::write_vectored;
+use groupnet_transport::framing::{read_id, write_vectored};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::handshake::{check_id, field_header, read_id};
+use crate::handshake::{check_id, field_header};
 
 /// The first bytes of every data-plane hello.
 const MAGIC: [u8; 4] = *b"GNBH";

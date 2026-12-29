@@ -69,7 +69,7 @@ pub use tls::{
 };
 
 use crate::handshake::check_id;
-use crate::slots::DEFAULT_SHARE;
+use crate::slots::{DEFAULT_SHARE, DEFAULT_SLOTS};
 use accept::{Bounds, Listener};
 use endpoint::{PeerEndpoint, Peers};
 
@@ -91,17 +91,8 @@ pub struct TcpBulkConfig {
     /// older one gives way ([`handshake_share`](Self::handshake_share)).
     /// Default: 64.
     pub max_handshakes: QueueCapacity,
-    /// Of these, how many one address keeps when all are taken. While some are
-    /// free, an address may take every one of them. When none is, and an
-    /// address holds more than this, a new connection takes the place of the
-    /// oldest one of the address that holds the most. So silent connections
-    /// keep nobody else out. The addresses of one IPv6 /64 count as one.
-    /// Raise it where many clients behind one address (a NAT or a proxy) and
-    /// other clients connect in the same moment; at `max_handshakes` or above
-    /// it, this rule is off. When no address is over its share, a new
-    /// connection takes the place of the oldest one, once that one is older
-    /// than a fifth of the handshake deadline.
-    /// Default: 4.
+    /// Of these, how many one address keeps when all are taken: see
+    /// [pending handshakes](crate#pending-handshakes). Default: 4.
     pub handshake_share: QueueCapacity,
     /// Handshaken connections buffered until [`accept`](BulkTransport::accept)
     /// takes them. Default: 64.
@@ -121,7 +112,7 @@ impl Default for TcpBulkConfig {
     fn default() -> Self {
         Self {
             handshake_timeout: HANDSHAKE_TIMEOUT,
-            max_handshakes: QueueCapacity::of(64),
+            max_handshakes: DEFAULT_SLOTS,
             handshake_share: DEFAULT_SHARE,
             accept_queue: QueueCapacity::of(64),
             secret: None,

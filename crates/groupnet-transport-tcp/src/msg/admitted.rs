@@ -14,7 +14,9 @@ use groupnet_core::NodeId;
 use groupnet_transport::admission::{
     Admission, JoinRequest, MAX_CREDENTIAL_BYTES, SessionLease, SessionRegistry,
 };
-use groupnet_transport::framing::{LengthHeader, read_body, read_field, write_vectored};
+use groupnet_transport::framing::{
+    LengthHeader, decode_id, read_body, read_field, read_id, write_vectored,
+};
 use groupnet_transport::link::{BoundLink, LinkConfig, LinkFuture, LinkLifecycle};
 use groupnet_transport::{MAX_NODE_ID_BYTES, QueueCapacity};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -24,7 +26,7 @@ use tokio::time::timeout;
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use super::{InboundPath, Inner, QueuedInbound, TcpMsgConfig, TcpMsgTransport};
-use crate::handshake::{check_id, decode_id, field_header, read_addr, read_id, write_id};
+use crate::handshake::{check_id, field_header, read_addr, write_id};
 use crate::slots::Slots;
 
 mod config;

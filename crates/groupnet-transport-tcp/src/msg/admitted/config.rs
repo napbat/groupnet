@@ -8,7 +8,7 @@ use std::{error, fmt, io};
 use groupnet_transport::QueueCapacity;
 use groupnet_transport::admission::{Admission, MAX_CREDENTIAL_BYTES};
 
-use crate::slots::DEFAULT_SHARE;
+use crate::slots::{DEFAULT_SHARE, DEFAULT_SLOTS};
 
 /// Bounds for policy work and established managed TCP sessions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,17 +18,8 @@ pub struct TcpAdmissionConfig {
     /// arrives when all inbound ones are taken is closed, unless an older one
     /// gives way ([`pending_share`](Self::pending_share)). Default: 64.
     pub max_pending: QueueCapacity,
-    /// Of the inbound ones, how many one address keeps when all are taken. While some are
-    /// free, an address may take every one of them. When none is, and an
-    /// address holds more than this, a new connection takes the place of the
-    /// oldest one of the address that holds the most. So silent connections
-    /// keep nobody else out. The addresses of one IPv6 /64 count as one.
-    /// Raise it where many clients behind one address (a NAT or a proxy) and
-    /// other clients connect in the same moment; at `max_pending` or above
-    /// it, this rule is off. When no address is over its share, a new
-    /// connection takes the place of the oldest one, once that one is older
-    /// than a fifth of the handshake deadline.
-    /// A connection that the policy judges gives nothing up. Default: 4.
+    /// Of the inbound ones, how many one address keeps when all are taken: see
+    /// [pending handshakes](crate#pending-handshakes). Default: 4.
     pub pending_share: QueueCapacity,
     /// Maximum live admitted identities and dynamically learned dial addresses.
     /// Duplicate live identities are rejected. Registered bootstrap addresses
@@ -43,7 +34,7 @@ pub struct TcpAdmissionConfig {
 impl Default for TcpAdmissionConfig {
     fn default() -> Self {
         Self {
-            max_pending: QueueCapacity::of(64),
+            max_pending: DEFAULT_SLOTS,
             pending_share: DEFAULT_SHARE,
             max_peers: NonZeroUsize::new(1024).expect("nonzero literal"),
             handshake_timeout: Duration::from_secs(5),

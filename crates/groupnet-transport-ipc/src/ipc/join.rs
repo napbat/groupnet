@@ -11,11 +11,10 @@ use std::io;
 
 use groupnet_core::NodeId;
 use groupnet_transport::admission::MAX_CREDENTIAL_BYTES;
-use groupnet_transport::framing::{LengthHeader, read_field, write_vectored};
+use groupnet_transport::framing::{LengthHeader, read_field, read_id, write_vectored};
+use groupnet_transport::{MAX_NODE_ID_BYTES, validate_node_id};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use zerocopy::IntoBytes;
-
-use super::frame::{MAX_ID, validate_id};
 
 /// The first bytes of an admitted session's hello. A static endpoint's
 /// introduction starts with `GNI1` and is refused here.
@@ -34,7 +33,7 @@ pub(super) async fn write_hello(
     local: &NodeId,
     credential: &[u8],
 ) -> io::Result<()> {
-    validate_id(local)?;
+    validate_node_id(local, MAX_NODE_ID_BYTES)?;
     let node = local.as_str().as_bytes();
     write_vectored(
         stream,
@@ -70,23 +69,9 @@ pub(super) async fn write_id(
     stream: &mut (impl AsyncWrite + Unpin),
     id: &NodeId,
 ) -> io::Result<()> {
-    validate_id(id)?;
+    validate_node_id(id, MAX_NODE_ID_BYTES)?;
     let id = id.as_str().as_bytes();
     write_vectored(stream, &[LengthHeader::new(id.len())?.as_bytes(), id]).await
-}
-
-/// Reads one identity field: nonempty UTF-8 within the IPC identity bound.
-pub(super) async fn read_id(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<NodeId> {
-    let bytes = read_field(stream, MAX_ID).await?;
-    if bytes.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "empty IPC identity",
-        ));
-    }
-    String::from_utf8(bytes)
-        .map(NodeId::new)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "IPC identity is not UTF-8"))
 }
 
 #[cfg(test)]

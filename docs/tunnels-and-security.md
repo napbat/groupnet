@@ -577,7 +577,7 @@ by RFC 7250 raw public keys, then an admission exchange inside TLS:
    authenticates with it. The hub accepts any client key at the TLS layer; the
    TLS handshake proves that the client holds the key it presented.
 3. Inside TLS the client sends `GNBT`, version `1`, its claimed id and its
-   credential (length-prefixed; ids at most 64 bytes, credentials at most
+   credential (length-prefixed; ids at most `MAX_NODE_ID_BYTES`, credentials at most
    `MAX_CREDENTIAL_BYTES`, both checked before allocation). The hub's
    `Admission` policy judges them with the client's socket address
    (`JoinRequest::remote`); the accepted id must be the claimed one and must
@@ -586,16 +586,10 @@ by RFC 7250 raw public keys, then an admission exchange inside TLS:
 
 The handshake runs under `TcpTlsConfig::handshake_timeout`, at most
 `max_handshakes` at once; `max_connections` bounds the accepted streams alive
-at once. When every handshake slot is taken and one address (one /64 of IPv6)
-holds more than `handshake_share` of them, a new connection takes the place of
-the oldest one of the address that holds the most, so silent connections from
-one address keep no other client out. When no address is over its share, the oldest
-handshake that is older than a fifth of the handshake deadline (1 s by
-default) gives way. So silent connections from many
-addresses, such as the many /64 of one IPv6 customer, delay a client by about that
-time for each full set of slots; a flood that is faster than that is for the
-network in front of the hub to stop. A connection keeps its slot once the
-policy judges it, so a credential that works one time is not lost. Every refusal or timeout closes the connection and counts in
+at once. When every handshake slot is taken, an older pending one gives way
+by the rule for pending handshakes in the documentation of
+`groupnet-transport-tcp`, so silent connections do not keep other clients out.
+Every refusal or timeout closes the connection and counts in
 `auth_failures`. A TLS endpoint refuses a plain `GNBH` hello and a plain
 endpoint refuses a TLS handshake: there is no fallback in either direction.
 
