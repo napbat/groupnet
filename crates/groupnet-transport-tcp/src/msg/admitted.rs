@@ -106,7 +106,11 @@ impl TcpMsgTransport {
         } = admission;
         let managed = Arc::new(Managed {
             sessions: SessionRegistry::new(bounds.max_peers),
-            pending_inbound: Slots::new(bounds.max_pending, bounds.pending_share),
+            pending_inbound: Slots::new(
+                bounds.max_pending,
+                bounds.pending_share,
+                bounds.handshake_timeout,
+            ),
             pending_outbound: Arc::new(Semaphore::new(bounds.max_pending.get())),
             policy,
             credential,

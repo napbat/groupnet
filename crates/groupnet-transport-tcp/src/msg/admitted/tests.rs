@@ -344,6 +344,9 @@ async fn pending_policy_capacity_and_deadline_are_bounded_and_shutdown_drains() 
     allowed.close().await;
 }
 
+/// A deadline that frees no slot while a test runs.
+const NO_DEADLINE: Duration = Duration::from_secs(3600);
+
 #[tokio::test]
 async fn silent_sockets_from_one_address_do_not_keep_a_peer_out() {
     const PENDING: usize = 8;
@@ -354,8 +357,7 @@ async fn silent_sockets_from_one_address_do_not_keep_a_peer_out() {
         TcpAdmission {
             config: TcpAdmissionConfig {
                 max_pending: QueueCapacity::of(PENDING),
-                // No deadline of the test's length frees a slot.
-                handshake_timeout: Duration::from_secs(3600),
+                handshake_timeout: NO_DEADLINE,
                 ..TcpAdmissionConfig::default()
             },
             ..TcpAdmission::new(Arc::new(OpenAdmission))

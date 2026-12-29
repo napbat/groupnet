@@ -590,9 +590,10 @@ at once. When every handshake slot is taken and one address (one /64 of IPv6)
 holds more than `handshake_share` of them, a new connection takes the place of
 the oldest one of the address that holds the most, so silent connections from
 one address keep no other client out. When no address is over its share, the oldest
-handshake that is older than a second gives way. So silent connections from many
-addresses, such as the many /64 of one IPv6 customer, delay a client by about a
-second for each full set of slots; a flood that is faster than that is for the
+handshake that is older than a fifth of the handshake deadline (1 s by
+default) gives way. So silent connections from many
+addresses, such as the many /64 of one IPv6 customer, delay a client by about that
+time for each full set of slots; a flood that is faster than that is for the
 network in front of the hub to stop. A connection keeps its slot once the
 policy judges it, so a credential that works one time is not lost. Every refusal or timeout closes the connection and counts in
 `auth_failures`. A TLS endpoint refuses a plain `GNBH` hello and a plain

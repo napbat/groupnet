@@ -92,12 +92,14 @@ async fn handshake_deadline_frees_the_only_slot() {
     connect_and_accept(&client(&server, "client"), &server).await;
 }
 
+/// A deadline that frees no slot while a test runs.
+const NO_DEADLINE: Duration = Duration::from_secs(3600);
+
 #[tokio::test]
 async fn silent_connections_from_one_address_do_not_keep_a_client_out() {
     const SLOTS: usize = 8;
     let server = server(TcpBulkConfig {
-        // No deadline of the test's length frees a slot.
-        handshake_timeout: Duration::from_secs(3600),
+        handshake_timeout: NO_DEADLINE,
         max_handshakes: QueueCapacity::of(SLOTS),
         ..TcpBulkConfig::default()
     })

@@ -100,7 +100,7 @@ pub struct TcpBulkConfig {
     /// other clients connect in the same moment; at `max_handshakes` or above
     /// it, this rule is off. When no address is over its share, a new
     /// connection takes the place of the oldest one, once that one is older
-    /// than a second.
+    /// than a fifth of the handshake deadline.
     /// Default: 4.
     pub handshake_share: QueueCapacity,
     /// Handshaken connections buffered until [`accept`](BulkTransport::accept)

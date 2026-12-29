@@ -8,8 +8,8 @@
 //! only themselves.
 //!
 //! When the slots are spread over many addresses and none is over its share,
-//! the oldest pending handshake gives its slot up once it is older than
-//! [`STALE`]. A handshake that is under way takes a few round trips, and a
+//! the oldest pending handshake gives its slot up once it is stale: older than
+//! one part in [`STALE_DIVISOR`] of the deadline. A handshake that is under way takes a few round trips, and a
 //! silent one lasts until its deadline.
 //!
 //! A handshake whose claim the listener judges, or judged, gives nothing up
@@ -25,12 +25,16 @@ use groupnet_transport::QueueCapacity;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 
-/// Slots that one address keeps when no slot is free, by default.
+/// Slots that one address keeps when no slot is free, by default. A host rarely
+/// has more clients that connect in the same moment, and with the default of 64
+/// slots sixteen such hosts fit.
 pub(crate) const DEFAULT_SHARE: QueueCapacity = QueueCapacity::of(4);
 
-/// The age from which a pending handshake gives its slot to a new connection
-/// when no slot is free and no address is over its share.
-const STALE: Duration = Duration::from_secs(1);
+/// The part of the handshake deadline after which a pending handshake is stale,
+/// as a divisor: 1 s of the default 5 s. The deadline allows for the slowest
+/// peer. A fifth of it is several round trips even across the world, and leaves
+/// a newcomer the most of its own deadline.
+const STALE_DIVISOR: u32 = 5;
 
 /// Who connects: an IPv4 address, or the /64 network of an IPv6 address,
 /// because one host commonly chooses among all addresses of its /64.
@@ -57,6 +61,9 @@ impl Source {
 pub(crate) struct Slots {
     max: usize,
     share: usize,
+    /// The age from which a pending handshake gives its slot to a new connection
+    /// when no slot is free and no address is over its share.
+    stale: Duration,
     state: Mutex<State>,
     /// Wakes [`Slots::room`] when a slot is given back.
     freed: Notify,
@@ -112,8 +119,8 @@ impl Place {
 impl State {
     /// The handshake that gives its slot up when none is free: the oldest one
     /// of the source that holds the most slots, if that is more than `share`,
-    /// else the oldest one of all, if it is [`STALE`].
-    fn yielding(&self, share: usize, now: Instant) -> Option<u64> {
+    /// else the oldest one of all, if it is `stale` old.
+    fn yielding(&self, share: usize, stale: Duration, now: Instant) -> Option<u64> {
         // The first entry of a source is its oldest one.
         let mut sources: HashMap<Source, (usize, Option<u64>)> = HashMap::new();
         for (&id, held) in &self.held {
@@ -131,7 +138,7 @@ impl State {
             .map(|(_, oldest)| oldest)
             .or_else(|| {
                 self.oldest()
-                    .filter(|(_, since)| now.duration_since(*since) >= STALE)
+                    .filter(|(_, since)| now.duration_since(*since) >= stale)
                     .map(|(id, _)| id)
             })
     }
@@ -146,10 +153,13 @@ impl State {
 }
 
 impl Slots {
-    pub(crate) fn new(max: QueueCapacity, share: QueueCapacity) -> Arc<Self> {
+    /// `max` slots, of which one address keeps `share`, for handshakes that
+    /// `deadline` ends.
+    pub(crate) fn new(max: QueueCapacity, share: QueueCapacity, deadline: Duration) -> Arc<Self> {
         Arc::new(Self {
             max: max.get(),
             share: share.get(),
+            stale: deadline / STALE_DIVISOR,
             state: Mutex::default(),
             freed: Notify::new(),
         })
@@ -170,7 +180,7 @@ impl Slots {
         }
         let now = Instant::now();
         if state.held.len() >= self.max {
-            let yielding = state.yielding(self.share, now)?;
+            let yielding = state.yielding(self.share, self.stale, now)?;
             state.held.remove(&yielding);
         }
         let id = state.next;
@@ -199,7 +209,7 @@ impl Slots {
         loop {
             let oldest = {
                 let state = self.lock();
-                let yielding = || state.yielding(self.share, Instant::now());
+                let yielding = || state.yielding(self.share, self.stale, Instant::now());
                 if state.held.len() < self.max || yielding().is_some() {
                     return;
                 }
@@ -209,7 +219,7 @@ impl Slots {
             let freed = self.freed.notified();
             match oldest {
                 Some((_, since)) => {
-                    let _ = tokio::time::timeout_at(since + STALE, freed).await;
+                    let _ = tokio::time::timeout_at(since + self.stale, freed).await;
                 }
                 None => freed.await,
             }
@@ -266,10 +276,12 @@ mod tests {
 
     use super::*;
 
+    const DEADLINE: Duration = Duration::from_secs(5);
+
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
 
     fn slots(max: usize, share: usize) -> Arc<Slots> {
-        Slots::new(QueueCapacity::of(max), QueueCapacity::of(share))
+        Slots::new(QueueCapacity::of(max), QueueCapacity::of(share), DEADLINE)
     }
 
     fn other(host: u8) -> IpAddr {
@@ -319,7 +331,7 @@ mod tests {
             .map(|host| slots.take(other(host)).expect("free"))
             .collect();
         assert!(slots.take(other(5)).is_none(), "nobody is stale yet");
-        tokio::time::advance(STALE).await;
+        tokio::time::advance(slots.stale).await;
         let _newcomer = slots.take(other(5)).expect("the oldest is stale");
         let gone: Vec<bool> = held.iter_mut().map(lost).collect();
         assert_eq!(gone, [true, false, false, false]);
@@ -333,9 +345,9 @@ mod tests {
             .map(|host| slots.take(other(host)).expect("free"))
             .collect();
         let start = Instant::now();
-        let room = tokio::time::timeout(10 * STALE, slots.room()).await;
+        let room = tokio::time::timeout(DEADLINE, slots.room()).await;
         assert!(room.is_ok(), "a silent connection keeps the listener");
-        assert!(start.elapsed() < 2 * STALE);
+        assert!(start.elapsed() < 2 * slots.stale);
     }
 
     #[tokio::test(start_paused = true)]
@@ -347,7 +359,7 @@ mod tests {
         let _next = slots.take(other(1)).expect("the silent one goes");
         assert!(lost(&mut silent) && !lost(&mut judged));
         assert!(!silent.place().settle(), "a lost slot is not judged");
-        tokio::time::advance(STALE).await;
+        tokio::time::advance(slots.stale).await;
         let _last = slots.take(other(2)).expect("the stale one goes");
         assert!(!lost(&mut judged));
     }

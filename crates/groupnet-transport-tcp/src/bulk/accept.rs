@@ -98,7 +98,11 @@ async fn accept_loop<S, H, F>(
     H: Fn(TcpStream, SocketAddr, Place, Option<OwnedSemaphorePermit>) -> F,
     F: Future<Output = Accepted<S>> + Send + 'static,
 {
-    let slots = Slots::new(bounds.max_handshakes, bounds.handshake_share);
+    let slots = Slots::new(
+        bounds.max_handshakes,
+        bounds.handshake_share,
+        identity.handshake_timeout,
+    );
     let connections_free = bounds
         .max_connections
         .map(|max| Arc::new(Semaphore::new(max.get())));

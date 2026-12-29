@@ -27,7 +27,7 @@ pub struct TcpAdmissionConfig {
     /// other clients connect in the same moment; at `max_pending` or above
     /// it, this rule is off. When no address is over its share, a new
     /// connection takes the place of the oldest one, once that one is older
-    /// than a second.
+    /// than a fifth of the handshake deadline.
     /// A connection that the policy judges gives nothing up. Default: 4.
     pub pending_share: QueueCapacity,
     /// Maximum live admitted identities and dynamically learned dial addresses.

@@ -51,7 +51,7 @@ pub struct TcpTlsConfig {
     /// other clients connect in the same moment; at `max_handshakes` or above
     /// it, this rule is off. When no address is over its share, a new
     /// connection takes the place of the oldest one, once that one is older
-    /// than a second.
+    /// than a fifth of the handshake deadline.
     /// A connection that the policy judges gives nothing up. Default: 4.
     pub handshake_share: QueueCapacity,
     /// Admitted connections buffered until `accept` takes them. Default: 64.
