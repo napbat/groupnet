@@ -166,6 +166,7 @@ impl TcpBulkTransport<TcpTls> {
         let identity = Identity::new(local, config.handshake_timeout);
         let bounds = Bounds {
             max_handshakes: config.max_handshakes,
+            handshake_share: config.handshake_share,
             accept_queue: config.accept_queue,
             max_connections: Some(config.max_connections),
         };

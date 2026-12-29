@@ -69,6 +69,7 @@ pub use tls::{
 };
 
 use crate::handshake::check_id;
+use crate::slots::DEFAULT_SHARE;
 use accept::{Bounds, Listener};
 use endpoint::{PeerEndpoint, Peers};
 
@@ -86,8 +87,19 @@ pub struct TcpBulkConfig {
     pub handshake_timeout: Duration,
     /// Accepted connections held at once between `accept(2)` and
     /// [`accept`](BulkTransport::accept): handshaking or waiting in the queue.
-    /// At the bound, new connections wait in the kernel backlog. Default: 64.
+    /// At the bound, new connections wait in the kernel backlog, unless an
+    /// address is over its [`handshake_share`](Self::handshake_share).
+    /// Default: 64.
     pub max_handshakes: QueueCapacity,
+    /// Of these, how many one address keeps when all are taken. While some are
+    /// free, an address may take every one of them. When none is, and an
+    /// address holds more than this, a new connection takes the place of the
+    /// oldest one of the address that holds the most. So silent connections
+    /// keep nobody else out. The addresses of one IPv6 /64 count as one.
+    /// Raise it where many clients behind one address (a NAT or a proxy) and
+    /// other clients connect in the same moment; at `max_handshakes` or above
+    /// it, no connection gives way. Default: 4.
+    pub handshake_share: QueueCapacity,
     /// Handshaken connections buffered until [`accept`](BulkTransport::accept)
     /// takes them. Default: 64.
     pub accept_queue: QueueCapacity,
@@ -107,6 +119,7 @@ impl Default for TcpBulkConfig {
         Self {
             handshake_timeout: HANDSHAKE_TIMEOUT,
             max_handshakes: QueueCapacity::of(64),
+            handshake_share: DEFAULT_SHARE,
             accept_queue: QueueCapacity::of(64),
             secret: None,
         }
@@ -277,6 +290,7 @@ impl TcpBulkTransport<TcpPlain> {
         let secret = config.secret.map(Arc::new);
         let bounds = Bounds {
             max_handshakes: config.max_handshakes,
+            handshake_share: config.handshake_share,
             accept_queue: config.accept_queue,
             max_connections: None,
         };

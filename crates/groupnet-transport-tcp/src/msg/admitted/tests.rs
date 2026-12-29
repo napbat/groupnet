@@ -81,7 +81,7 @@ pub(super) fn no_connections(endpoint: &TcpMsgTransport) -> bool {
 pub(super) fn available(endpoint: &TcpMsgTransport) -> (usize, usize) {
     let managed = managed(endpoint);
     (
-        managed.pending_inbound.available_permits(),
+        managed.pending_inbound.available(),
         managed.pending_outbound.available_permits(),
     )
 }
@@ -342,6 +342,38 @@ async fn pending_policy_capacity_and_deadline_are_bounded_and_shutdown_drains() 
     stalled.close().await;
     denied.close().await;
     allowed.close().await;
+}
+
+#[tokio::test]
+async fn silent_sockets_from_one_address_do_not_keep_a_peer_out() {
+    const PENDING: usize = 8;
+    let server = TcpMsgTransport::bind_admitted(
+        NodeId::new("server"),
+        "127.0.0.1:0",
+        TcpMsgConfig::default(),
+        TcpAdmission {
+            config: TcpAdmissionConfig {
+                max_pending: QueueCapacity::of(PENDING),
+                // No deadline of the test's length frees a slot.
+                handshake_timeout: Duration::from_secs(3600),
+                ..TcpAdmissionConfig::default()
+            },
+            ..TcpAdmission::new(Arc::new(OpenAdmission))
+        },
+    )
+    .await
+    .expect("bind");
+    let mut silent = Vec::new();
+    for _ in 0..2 * PENDING {
+        let socket = TcpStream::connect(server.local_addr()).await;
+        silent.push(socket.expect("silent"));
+    }
+    eventually(|| available(&server).0 == 0).await;
+    let peer = endpoint("peer", Arc::new(OpenAdmission), &[]).await;
+    connect(&peer, &server);
+    eventually(|| peers(&server) == 1 && peers(&peer) == 1).await;
+    peer.close().await;
+    server.close().await;
 }
 
 #[tokio::test]

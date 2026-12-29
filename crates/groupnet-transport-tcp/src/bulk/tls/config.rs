@@ -10,6 +10,7 @@ use groupnet_transport::admission::{Admission, MAX_CREDENTIAL_BYTES};
 
 use super::TcpTlsKey;
 use crate::bulk::HANDSHAKE_TIMEOUT;
+use crate::slots::DEFAULT_SHARE;
 
 /// The settings of a TLS hub, from `TcpBulkTransport::bind_tls`: its
 /// long-lived key, the policy that admits its clients, the credential it
@@ -38,8 +39,18 @@ pub struct TcpTlsConfig {
     pub handshake_timeout: Duration,
     /// Accepted connections held at once between `accept(2)` and
     /// `accept`: handshaking or waiting in the queue. At the bound, new
-    /// connections wait in the kernel backlog. Default: 64.
+    /// connections wait in the kernel backlog, unless an address is over its
+    /// [`handshake_share`](Self::handshake_share). Default: 64.
     pub max_handshakes: QueueCapacity,
+    /// Of these, how many one address keeps when all are taken. While some are
+    /// free, an address may take every one of them. When none is, and an
+    /// address holds more than this, a new connection takes the place of the
+    /// oldest one of the address that holds the most. So silent connections
+    /// keep nobody else out. The addresses of one IPv6 /64 count as one.
+    /// Raise it where many clients behind one address (a NAT or a proxy) and
+    /// other clients connect in the same moment; at `max_handshakes` or above
+    /// it, no connection gives way. Default: 4.
+    pub handshake_share: QueueCapacity,
     /// Admitted connections buffered until `accept` takes them. Default: 64.
     pub accept_queue: QueueCapacity,
     /// Accepted connections alive at once, from `accept(2)` until the stream
@@ -59,6 +70,7 @@ impl TcpTlsConfig {
             credential: Vec::new(),
             handshake_timeout: HANDSHAKE_TIMEOUT,
             max_handshakes: QueueCapacity::of(64),
+            handshake_share: DEFAULT_SHARE,
             accept_queue: QueueCapacity::of(64),
             max_connections: QueueCapacity::of(1024),
         }
@@ -80,6 +92,7 @@ impl fmt::Debug for TcpTlsConfig {
             .field("key", &self.key)
             .field("handshake_timeout", &self.handshake_timeout)
             .field("max_handshakes", &self.max_handshakes)
+            .field("handshake_share", &self.handshake_share)
             .field("accept_queue", &self.accept_queue)
             .field("max_connections", &self.max_connections)
             .finish_non_exhaustive()

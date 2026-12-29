@@ -26,7 +26,9 @@ library responsibilities even when the application accepts everyone.
 Managed direct TCP reserves `TcpAdmissionConfig::max_pending` handshake slots
 **per direction**: inbound and outbound work each have that bound, including
 application policy work. Outbound saturation therefore cannot consume the slots
-needed to resolve simultaneous inbound dials, even at a one-slot setting. Both
+needed to resolve simultaneous inbound dials, even at a one-slot setting. When
+every inbound slot is taken, an address that holds more than `pending_share` of
+them gives its oldest one up to a new socket. Both
 directions retain the configured handshake deadline and shutdown cancellation.
 
 Managed IPC (`IpcLink`, `IpcTransport::bind_admitted`) follows the same

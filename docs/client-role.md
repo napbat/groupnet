@@ -122,7 +122,7 @@ API (feature `tls`; the facade's `tls` with `tcp`):
   `fingerprint`), compared byte for byte; at most `MAX_DER_BYTES` (1024).
 - `TcpTlsConfig::new(key, admission)`: the hub's long-lived key and its
   mandatory policy, plus public fields `credential`, `handshake_timeout` (5s),
-  `max_handshakes` (64), `accept_queue` (64) and `max_connections` (1024);
+  `max_handshakes` (64), `handshake_share` (4), `accept_queue` (64) and `max_connections` (1024);
   `validate()` returns `TcpTlsConfigError`.
 - `TcpBulkTransport::bind_tls(local, addr, TcpTlsConfig)`: a hub. It also
   dials, as a client does.

@@ -93,6 +93,25 @@ async fn handshake_deadline_frees_the_only_slot() {
 }
 
 #[tokio::test]
+async fn silent_connections_from_one_address_do_not_keep_a_client_out() {
+    const SLOTS: usize = 8;
+    let server = server(TcpBulkConfig {
+        // No deadline of the test's length frees a slot.
+        handshake_timeout: Duration::from_secs(3600),
+        max_handshakes: QueueCapacity::of(SLOTS),
+        ..TcpBulkConfig::default()
+    })
+    .await;
+    let address = server.local_addr().expect("address");
+    let mut silent = Vec::new();
+    for _ in 0..2 * SLOTS {
+        silent.push(TcpStream::connect(address).await.expect("silent"));
+    }
+    connect_and_accept(&client(&server, "client"), &server).await;
+    assert_closed(&mut silent[0], "the oldest silent connection goes").await;
+}
+
+#[tokio::test]
 async fn dropping_the_endpoint_cancels_pending_handshakes() {
     let server = server(TcpBulkConfig::default()).await;
     let mut stalled = TcpStream::connect(server.local_addr().expect("address"))

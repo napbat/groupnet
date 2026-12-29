@@ -25,6 +25,7 @@ use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligne
 
 use super::{InboundPath, Inner, QueuedInbound, TcpMsgConfig, TcpMsgTransport};
 use crate::handshake::{check_id, decode_id, field_header, read_addr, read_id, write_id};
+use crate::slots::Slots;
 
 mod config;
 pub use config::{TcpAdmission, TcpAdmissionConfig, TcpAdmissionError, TcpConnectPeerError};
@@ -62,7 +63,7 @@ pub(super) struct Managed {
     policy: Arc<dyn Admission>,
     credential: Vec<u8>,
     pub(super) config: TcpAdmissionConfig,
-    pending_inbound: Arc<Semaphore>,
+    pending_inbound: Arc<Slots>,
     pending_outbound: Arc<Semaphore>,
     connections: Mutex<Connections>,
     inbound: Mutex<Option<InboundPath>>,
@@ -105,7 +106,7 @@ impl TcpMsgTransport {
         } = admission;
         let managed = Arc::new(Managed {
             sessions: SessionRegistry::new(bounds.max_peers),
-            pending_inbound: Arc::new(Semaphore::new(bounds.max_pending.get())),
+            pending_inbound: Slots::new(bounds.max_pending, bounds.pending_share),
             pending_outbound: Arc::new(Semaphore::new(bounds.max_pending.get())),
             policy,
             credential,
@@ -374,7 +375,10 @@ impl Managed {
     }
 
     pub(super) fn accept(self: &Arc<Self>, inner: &Arc<Inner>, socket: TcpStream) {
-        let Ok(permit) = self.pending_inbound.clone().try_acquire_owned() else {
+        let Ok(remote) = socket.peer_addr() else {
+            return;
+        };
+        let Some(mut slot) = self.pending_inbound.take(remote.ip()) else {
             return;
         };
         let managed = self.clone();
@@ -384,13 +388,13 @@ impl Managed {
         let queue = inner.config.outbound_queue;
         let max_frame_bytes = inner.config.max_frame_bytes.get();
         inner.tasks.spawn(async move {
-            let result = timeout(managed.config.handshake_timeout, async {
+            let handshake = timeout(managed.config.handshake_timeout, async {
                 let mut socket = socket;
                 let hello = read_hello(&mut socket).await?;
                 if hello.node == local {
                     return Err(denied());
                 }
-                let accepted = managed.authorize(&hello, socket.peer_addr().ok()).await?;
+                let accepted = managed.authorize(&hello, Some(remote)).await?;
                 let (owner, receiver, cancelled) =
                     managed.claim_inbound(&local, &hello.node, queue)?;
                 let lease = owner.admit(accepted)?;
@@ -402,10 +406,10 @@ impl Managed {
                 }
                 learn_intro(&weak, &hello.node, &hello.intro);
                 Ok::<_, io::Error>((socket, lease, owner, receiver, cancelled))
-            })
-            .await;
-            drop(permit);
-            if let Ok(Ok((socket, lease, owner, receiver, cancelled))) = result {
+            });
+            let result = slot.hold(handshake).await;
+            drop(slot);
+            if let Some(Ok(Ok((socket, lease, owner, receiver, cancelled)))) = result {
                 run_session(
                     socket,
                     lease,

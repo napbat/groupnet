@@ -23,6 +23,7 @@ async fn bounded_endpoint(
                 max_pending: QueueCapacity::MIN,
                 max_peers: std::num::NonZeroUsize::new(max_peers).expect("nonzero capacity"),
                 handshake_timeout,
+                ..TcpAdmissionConfig::default()
             },
             ..TcpAdmission::new(Arc::new(OpenAdmission))
         },

@@ -586,7 +586,11 @@ by RFC 7250 raw public keys, then an admission exchange inside TLS:
 
 The handshake runs under `TcpTlsConfig::handshake_timeout`, at most
 `max_handshakes` at once; `max_connections` bounds the accepted streams alive
-at once. Every refusal or timeout closes the connection and counts in
+at once. When every handshake slot is taken and one address (one /64 of IPv6)
+holds more than `handshake_share` of them, a new connection takes the place of
+the oldest one of the address that holds the most, so silent connections from
+one address keep no other client out. They can from many addresses: that is for
+the network in front of the hub to stop. Every refusal or timeout closes the connection and counts in
 `auth_failures`. A TLS endpoint refuses a plain `GNBH` hello and a plain
 endpoint refuses a TLS handshake: there is no fallback in either direction.
 

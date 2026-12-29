@@ -128,6 +128,8 @@ pub use msg::{TcpMsgConfig, TcpMsgConfigError, TcpMsgTransport, TcpRegisterPeerE
 
 #[cfg(feature = "link")]
 mod link;
+#[cfg(any(feature = "bulk", feature = "link"))]
+mod slots;
 #[cfg(feature = "msg")]
 mod tasks;
 #[cfg(feature = "connectivity")]
