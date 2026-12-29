@@ -1,10 +1,12 @@
 //! A carrier of the test's own, as an application would write one: the
-//! in-memory data plane behind a link that the test can slow down, with an
-//! error type that groupnet does not know.
+//! in-memory data plane behind a link that the test can slow down or cut, with
+//! an error type that groupnet does not know.
 
 use std::fmt;
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
@@ -23,6 +25,8 @@ pub(crate) const TICK: Duration = Duration::from_secs(1);
 pub(crate) struct Scripted {
     pub(crate) inner: MemBulkTransport,
     pub(crate) slow: bool,
+    /// Once set, writes vanish, nothing arrives, and nobody is told.
+    pub(crate) dead: Arc<AtomicBool>,
 }
 
 /// The carrier's own error.
@@ -50,6 +54,7 @@ impl BulkTransport for Scripted {
         let tick = || self.slow.then(|| Box::pin(sleep(TICK)));
         Ok(Link {
             inner,
+            dead: self.dead.clone(),
             read: tick(),
             write: tick(),
         })
@@ -66,6 +71,7 @@ type Tick = Option<Pin<Box<Sleep>>>;
 /// The client's end of the link.
 pub(crate) struct Link {
     inner: <MemBulkTransport as BulkTransport>::Stream,
+    dead: Arc<AtomicBool>,
     read: Tick,
     write: Tick,
 }
@@ -93,6 +99,9 @@ impl AsyncRead for Link {
         buf: &mut [u8],
     ) -> Poll<io::Result<usize>> {
         let link = &mut *self;
+        if link.dead.load(Ordering::SeqCst) {
+            return Poll::Pending;
+        }
         let len = ready!(carried(&mut link.read, cx, buf.len()));
         let read = ready!(Pin::new(&mut link.inner).poll_read(cx, &mut buf[..len]));
         carry_next(&mut link.read);
@@ -107,6 +116,10 @@ impl AsyncWrite for Link {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let link = &mut *self;
+        if link.dead.load(Ordering::SeqCst) {
+            // As a carrier does: accepted, and never delivered.
+            return Poll::Ready(Ok(buf.len()));
+        }
         let len = ready!(carried(&mut link.write, cx, buf.len()));
         let written = ready!(Pin::new(&mut link.inner).poll_write(cx, &buf[..len]));
         carry_next(&mut link.write);

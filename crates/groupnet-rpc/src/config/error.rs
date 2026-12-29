@@ -1,4 +1,5 @@
 //! Typed validation failures of [`FrameLimit`](super::FrameLimit),
+//! [`Keepalive`](super::Keepalive),
 //! [`RpcConfig`](super::RpcConfig) and
 //! [`RpcServerConfig`](super::RpcServerConfig).
 
@@ -37,6 +38,38 @@ impl Error for FrameLimitError {}
 
 impl From<FrameLimitError> for io::Error {
     fn from(error: FrameLimitError) -> Self {
+        Self::new(io::ErrorKind::InvalidInput, error)
+    }
+}
+
+/// Why a pair of timers is not a [`Keepalive`](super::Keepalive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepaliveError {
+    /// The interval is zero, so the end would ask without a pause.
+    ZeroInterval,
+    /// The interval exceeds [`MAX_TIMEOUT`]. Carries the rejected value.
+    IntervalAboveMax(Duration),
+    /// The timeout is zero, so no answer could come in time.
+    ZeroTimeout,
+    /// The timeout exceeds [`MAX_TIMEOUT`]. Carries the rejected value.
+    TimeoutAboveMax(Duration),
+}
+
+impl fmt::Display for KeepaliveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::ZeroInterval => zero(f, "keepalive interval"),
+            Self::IntervalAboveMax(value) => above_max(f, "keepalive interval", value),
+            Self::ZeroTimeout => zero(f, "keepalive timeout"),
+            Self::TimeoutAboveMax(value) => above_max(f, "keepalive timeout", value),
+        }
+    }
+}
+
+impl Error for KeepaliveError {}
+
+impl From<KeepaliveError> for io::Error {
+    fn from(error: KeepaliveError) -> Self {
         Self::new(io::ErrorKind::InvalidInput, error)
     }
 }
@@ -147,6 +180,13 @@ mod tests {
                 RpcServerConfigError::IdleTimeoutAboveMax(over).to_string(),
                 "idle_timeout",
             ),
+            (KeepaliveError::ZeroInterval.to_string(), "interval"),
+            (
+                KeepaliveError::IntervalAboveMax(over).to_string(),
+                "interval",
+            ),
+            (KeepaliveError::ZeroTimeout.to_string(), "timeout"),
+            (KeepaliveError::TimeoutAboveMax(over).to_string(), "timeout"),
             (FrameLimitError::BelowMin(1).to_string(), "got 1"),
             (FrameLimitError::AboveMax(usize::MAX).to_string(), "at most"),
         ] {

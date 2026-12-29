@@ -15,7 +15,7 @@ use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep_until};
 
 use crate::codec::{Encoded, Frame};
-use crate::config::{FrameLimit, RpcConfig};
+use crate::config::{FrameLimit, Keepalive, RpcConfig};
 use crate::halves::{self, Received};
 use crate::pulse::Pulse;
 use crate::{RpcStatus, lock};
@@ -79,6 +79,7 @@ impl Conn {
             calls.clone(),
             config.max_frame_bytes,
             config.idle_timeout,
+            config.keepalive,
         ))
         .abort_handle();
         Self {
@@ -300,19 +301,20 @@ async fn idle_out(calls: &Calls, idle: Duration) {
 
 /// Drives one client connection: the writer drains the frame queue while
 /// the reader routes answers to their calls and items to their
-/// subscriptions. Either side failing, or the connection idling out, ends
-/// both.
+/// subscriptions. Either side failing, the keepalive giving the server up, or
+/// the connection idling out ends both.
 async fn drive<S>(
     stream: DataStream<S>,
     mut queue: mpsc::Receiver<Encoded>,
     calls: Arc<Calls>,
     max_frame_bytes: FrameLimit,
     idle: Duration,
+    keepalive: Option<Keepalive>,
 ) where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let _close = CloseOnExit(calls.clone());
-    let pulse = Pulse::new();
+    let pulse = Pulse::new(keepalive);
     let (mut reader, mut writer) = halves::split(stream, &pulse, max_frame_bytes);
     let read = async {
         // A clean end, a read error, a malformed frame, a frame only a
@@ -330,13 +332,16 @@ async fn drive<S>(
                 Frame::Request { .. }
                 | Frame::Subscribe { .. }
                 | Frame::Credit { .. }
-                | Frame::Cancel { .. } => return,
+                | Frame::Cancel { .. }
+                | Frame::Ping
+                | Frame::Pong => return,
             }
         }
     };
     tokio::select! {
         () = read => {}
         () = writer.drain(&mut queue) => {}
+        () = pulse.lost() => {}
         () = idle_out(&calls, idle) => {}
     }
 }

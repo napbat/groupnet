@@ -1,6 +1,7 @@
 //! A frame that crosses in parts for longer than the server's idle timeout is
 //! no idle connection, on its way in or out.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -31,6 +32,7 @@ async fn a_frame_that_crosses_for_longer_than_the_idle_timeout_arrives() {
     let client = RpcClient::new(DataPlane::new(Scripted {
         inner: net.endpoint(NodeId::new("c")),
         slow: true,
+        dead: Arc::default(),
     }));
 
     let payload = Bytes::from(vec![7; CHUNK * TICKS as usize]);

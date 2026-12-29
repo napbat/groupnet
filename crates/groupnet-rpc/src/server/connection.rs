@@ -51,7 +51,8 @@ impl Drop for Live {
 /// How a connection's frame reader ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadEnd {
-    /// A clean end, a read error, or a frame a client must not send.
+    /// A clean end, a read error, a frame a client must not send, or a client
+    /// that its keepalive gave up.
     Closed,
     /// No frame and no running handler or subscription for the idle timeout.
     Idle,
@@ -74,12 +75,13 @@ pub(super) async fn serve<T, H, F, S>(
     F: Future<Output = Result<Bytes, RpcStatus>> + Send + 'static,
     S: SubscribeHandler,
 {
-    let pulse = Pulse::new();
+    let pulse = Pulse::new(config.keepalive);
     let (mut reader, mut writer) = halves::split(stream, &pulse, config.max_frame_bytes);
     let (answers, mut queue) = mpsc::channel(config.max_concurrent_per_connection.get());
     let end = tokio::select! {
         end = read_frames(&mut reader, &pulse, from, handlers, config, answers) => end,
         () = writer.drain(&mut queue) => ReadEnd::Closed,
+        () = pulse.lost() => ReadEnd::Closed,
     };
     // A frame that stopped halfway cannot be resumed, so nothing follows it.
     if end == ReadEnd::Idle && !pulse.is_writing() {
@@ -191,7 +193,9 @@ where
             Frame::Response { .. }
             | Frame::Error { .. }
             | Frame::Item { .. }
-            | Frame::End { .. } => return ReadEnd::Closed,
+            | Frame::End { .. }
+            | Frame::Ping
+            | Frame::Pong => return ReadEnd::Closed,
         };
         if let Some(turn) = turns.admit(bytes) {
             work.spawn(answer(

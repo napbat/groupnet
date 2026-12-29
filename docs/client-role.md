@@ -163,6 +163,8 @@ Wire (codec version stays `1`; peers upgrade together):
 | `5` End | server → client | `id: u64` |
 | `6` Credit | client → server | `id: u64`, `grant: u32` (nonzero) |
 | `7` Cancel | client → server | `id: u64` |
+| `8` Ping | both | nothing |
+| `9` Pong | both | nothing |
 
 A subscription that fails ends with the existing `2` Error frame. Ids share
 the connection's id space with calls.
@@ -184,6 +186,21 @@ in a line bounded in calls and bytes (`RpcServerConfig::waiting`), and a call
 that finds the line full, or a server without a line, is answered
 `TOO_MANY_CALLS`. So a Cancel, a Credit and the end of the connection
 never wait for a call.
+
+No carrier reports every peer that is gone: a network link dies without a
+word, and a process that hangs or a leaked handle keeps a local connection
+open. An end that must notice sets a `Keepalive` (`RpcConfig`,
+`RpcServerConfig`); it is off by default, each end chooses for itself, and it
+works the same over every carrier. Such an end sends a Ping after an interval
+without a byte, and closes the connection when no byte arrives for its timeout
+after that. Every end answers a Ping with a Pong from its connection task,
+ahead of its queued frames, so a call of any length goes on; a Pong does not
+say that a handler makes progress. Any byte is a sign of life, and an end with
+a keepalive that only receives sends a Pong unasked, because a Ping behind a
+large frame crosses a slow link last. With no keepalive at either end the wire
+carries neither frame. `idle_timeout` is another matter: it ends a connection
+that works and that nobody uses.
+
 `RpcClient::subscribe(peer, payload, timeout)` returns once the Subscribe is
 sent — the wire has no acknowledgement, so a refusal (no subscribe handler:
 `SUBSCRIPTIONS_UNSUPPORTED`; the per-connection limit:

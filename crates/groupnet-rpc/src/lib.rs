@@ -171,15 +171,19 @@
 //! | `5` End | server → client | `id: u64` |
 //! | `6` Credit | client → server | `id: u64`, `grant: u32` (nonzero) |
 //! | `7` Cancel | client → server | `id: u64` |
+//! | `8` Ping | both | nothing |
+//! | `9` Pong | both | nothing |
 //!
 //! A request's `deadline_ms` is the caller's remaining budget when it was
 //! sent, rounded up to whole milliseconds; the server measures it from
 //! receipt, so no clocks are compared. Calls and subscriptions share one id
 //! space per connection; an Error also ends a subscription. A server may
 //! send `window` items of a subscription before its first Credit, and
-//! `grant` more per Credit.
+//! `grant` more per Credit. An end with a [`Keepalive`] sends a Ping, which
+//! every end answers with a Pong, and a Pong unasked while it only receives;
+//! without a keepalive at either end neither frame is sent.
 //! Malformed bytes (a short head, a zero deadline, window or grant, bytes
-//! after an End, Credit or Cancel), an unknown version or kind, a frame only
+//! after an End, Credit, Cancel, Ping or Pong), an unknown version or kind, a frame only
 //! the other side sends, a frame over the receiver's `max_frame_bytes`, an
 //! item beyond its credit, credit beyond its window, or a Subscribe reusing
 //! a live subscription's id drop the connection that carried them — and with
@@ -229,6 +233,10 @@
 //!   per connection, apart from the call handlers; one more is answered
 //!   [`RpcStatus::TOO_MANY_SUBSCRIPTIONS`] (and every subscribe to a server
 //!   without a subscribe handler [`RpcStatus::SUBSCRIPTIONS_UNSUPPORTED`]).
+//! * A connection whose peer is gone, and whose carrier does not say so, ends
+//!   only at an end with a `keepalive` ([`Keepalive`]), off by default: the
+//!   client's calls and subscriptions then end [`RpcError::ConnectionLost`],
+//!   and the server drops the client's handlers.
 //! * Idle connections are closed: by the client after its `idle_timeout`
 //!   with no call waiting and no subscription open, by the server after its
 //!   `idle_timeout` with no frame read or on its way and no handler or
@@ -252,8 +260,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub use bytes::Bytes;
 pub use client::{RpcClient, Subscription};
 pub use config::{
-    CallLine, FrameLimit, FrameLimitError, MAX_TIMEOUT, RpcConfig, RpcConfigError, RpcServerConfig,
-    RpcServerConfigError,
+    CallLine, FrameLimit, FrameLimitError, Keepalive, KeepaliveError, MAX_TIMEOUT, RpcConfig,
+    RpcConfigError, RpcServerConfig, RpcServerConfigError,
 };
 pub use groupnet_transport::QueueCapacity;
 pub use groupnet_transport::bulk::{BulkTransport, DataPlane, DataStream};

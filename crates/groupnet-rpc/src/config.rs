@@ -12,7 +12,7 @@ use groupnet_transport::framing::MAX_FRAME_BYTES;
 
 use crate::codec::REQUEST_HEAD;
 
-pub use error::{FrameLimitError, RpcConfigError, RpcServerConfigError};
+pub use error::{FrameLimitError, KeepaliveError, RpcConfigError, RpcServerConfigError};
 
 /// The longest timer the RPC layer represents. A request's deadline travels
 /// as `u32` milliseconds (~49.7 days): a call's timeout saturates to it (the
@@ -91,6 +91,96 @@ impl TryFrom<usize> for FrameLimit {
     }
 }
 
+/// Checks the one rule of every timer: nonzero, at most [`MAX_TIMEOUT`].
+fn check_timer<E>(value: Duration, zero: E, above_max: fn(Duration) -> E) -> Result<(), E> {
+    if value.is_zero() {
+        return Err(zero);
+    }
+    if value > MAX_TIMEOUT {
+        return Err(above_max(value));
+    }
+    Ok(())
+}
+
+/// When one end of a connection gives up a peer that gives no sign of life.
+///
+/// Each end chooses for itself, and the choice works the same over every
+/// carrier. An end with a keepalive that read nothing for the
+/// [`interval`](Self::interval) asks its peer, and ends the connection when
+/// nothing arrives for the [`timeout`](Self::timeout) after that. So a peer
+/// that is gone ends the connection within the sum of both.
+///
+/// An end **without** a keepalive notices only what its carrier reports. No
+/// carrier reports every loss: a network link can go dead without a word, and
+/// a process that hangs or is suspended, or a pipe handle that a child process
+/// inherited, keeps a local or an in-memory connection open. Its calls then
+/// last until their own deadline, and its subscriptions, or a client's
+/// presence at a server, without end. A tunnel of a runtime `Node` ends dead
+/// sessions itself (`TunnelLimits::peer_timeout`), so RPC over one needs no
+/// keepalive for the link.
+///
+/// A sign of life is any byte that arrives, or the answer of the peer's
+/// *connection*. It shows that the peer's process runs its connections, and
+/// not that a handler makes progress: the deadline of a call bounds that. So a
+/// call that runs for long keeps its connection, and so does a large frame on
+/// a slow link. What a carrier accepted before the question crosses first, so
+/// give the ends of a slow link that carries large frames a keepalive each,
+/// with the interval of one below the timeout of the other: a receiving end
+/// then says unasked that it lives.
+///
+/// This is not the `idle_timeout`, which ends a connection that works and that
+/// nobody uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keepalive {
+    interval: Duration,
+    timeout: Duration,
+}
+
+impl Keepalive {
+    /// Asks after `interval` without a byte, and gives up `timeout` later.
+    ///
+    /// # Errors
+    /// The [`KeepaliveError`] naming the value that is zero or above
+    /// [`MAX_TIMEOUT`].
+    pub fn new(interval: Duration, timeout: Duration) -> Result<Self, KeepaliveError> {
+        check_timer(
+            interval,
+            KeepaliveError::ZeroInterval,
+            KeepaliveError::IntervalAboveMax,
+        )?;
+        check_timer(
+            timeout,
+            KeepaliveError::ZeroTimeout,
+            KeepaliveError::TimeoutAboveMax,
+        )?;
+        Ok(Self { interval, timeout })
+    }
+
+    /// How long an end reads nothing before it asks.
+    #[must_use]
+    pub const fn interval(&self) -> Duration {
+        self.interval
+    }
+
+    /// How long an end waits for a sign after it asked. While the question
+    /// waits behind a frame that is still being written, progress of that
+    /// frame counts as a sign.
+    #[must_use]
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+}
+
+impl Default for Keepalive {
+    /// Asks after 15 s and gives up 30 s later.
+    fn default() -> Self {
+        Self {
+            interval: Duration::from_secs(15),
+            timeout: Duration::from_secs(30),
+        }
+    }
+}
+
 /// Client limits, validated once by
 /// [`RpcClient::with_config`](crate::RpcClient::with_config).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,12 +221,18 @@ pub struct RpcConfig {
     /// [`TooManySubscriptions`](crate::RpcError::TooManySubscriptions)
     /// without being sent.
     pub max_subscriptions_per_peer: QueueCapacity,
+    /// When to give up a server that gives no sign of life. Its calls and
+    /// subscriptions then end
+    /// [`ConnectionLost`](crate::RpcError::ConnectionLost). `None` (the
+    /// default) sends nothing and gives nothing up: see [`Keepalive`] for what
+    /// stays unnoticed then.
+    pub keepalive: Option<Keepalive>,
 }
 
 impl Default for RpcConfig {
     /// 3 s to connect, 60 s idle, 16 MiB frames, 1024 calls in flight per
     /// peer, 1024 destinations, a 32-item subscription window, 64
-    /// subscriptions per peer.
+    /// subscriptions per peer, no keepalive.
     fn default() -> Self {
         Self {
             connect_timeout: Duration::from_secs(3),
@@ -146,6 +242,7 @@ impl Default for RpcConfig {
             max_peers: QueueCapacity::of(1024),
             subscription_window: NonZeroU32::new(32).expect("32 is nonzero"),
             max_subscriptions_per_peer: QueueCapacity::of(64),
+            keepalive: None,
         }
     }
 }
@@ -158,19 +255,16 @@ impl RpcConfig {
     /// The first violated rule, naming its field: a zero timer or one above
     /// [`MAX_TIMEOUT`].
     pub fn validate(&self) -> Result<(), RpcConfigError> {
-        if self.connect_timeout.is_zero() {
-            return Err(RpcConfigError::ZeroConnectTimeout);
-        }
-        if self.connect_timeout > MAX_TIMEOUT {
-            return Err(RpcConfigError::ConnectTimeoutAboveMax(self.connect_timeout));
-        }
-        if self.idle_timeout.is_zero() {
-            return Err(RpcConfigError::ZeroIdleTimeout);
-        }
-        if self.idle_timeout > MAX_TIMEOUT {
-            return Err(RpcConfigError::IdleTimeoutAboveMax(self.idle_timeout));
-        }
-        Ok(())
+        check_timer(
+            self.connect_timeout,
+            RpcConfigError::ZeroConnectTimeout,
+            RpcConfigError::ConnectTimeoutAboveMax,
+        )?;
+        check_timer(
+            self.idle_timeout,
+            RpcConfigError::ZeroIdleTimeout,
+            RpcConfigError::IdleTimeoutAboveMax,
+        )
     }
 }
 
@@ -229,7 +323,9 @@ pub struct RpcServerConfig {
     /// ends (idle eviction ends unused ones).
     pub max_connections: QueueCapacity,
     /// How long a connection with no request read, no handler running and no
-    /// frame on its way in or out stays open; answers already produced are written before it closes.
+    /// frame on its way in or out stays open; answers already produced are
+    /// written before it closes. It ends connections that nobody uses;
+    /// [`keepalive`](Self::keepalive) ends those whose client is gone.
     /// Nonzero, at most [`MAX_TIMEOUT`]. Keep it above the clients'
     /// [`RpcConfig::idle_timeout`]. A live subscription is running work: it
     /// keeps the connection from idling.
@@ -239,12 +335,18 @@ pub struct RpcServerConfig {
     /// error without running the subscribe handler; the connection stays up.
     /// Subscriptions do not count against `max_concurrent_per_connection`.
     pub max_subscriptions_per_connection: QueueCapacity,
+    /// When to give up a client that gives no sign of life. Its handlers and
+    /// subscriptions are then dropped, as when it leaves. `None` (the default)
+    /// sends nothing and gives nothing up: see [`Keepalive`] for what stays
+    /// unnoticed then. A keepalive does not count as use, so an unused
+    /// connection still ends after [`idle_timeout`](Self::idle_timeout).
+    pub keepalive: Option<Keepalive>,
 }
 
 impl Default for RpcServerConfig {
     /// 16 MiB frames, 64 concurrent handlers per connection and the default
     /// [`CallLine`] behind them, 1024 connections, 120 s idle, 64
-    /// subscriptions per connection.
+    /// subscriptions per connection, no keepalive.
     fn default() -> Self {
         Self {
             max_frame_bytes: FrameLimit::DEFAULT,
@@ -253,6 +355,7 @@ impl Default for RpcServerConfig {
             max_connections: QueueCapacity::of(1024),
             idle_timeout: Duration::from_secs(120),
             max_subscriptions_per_connection: QueueCapacity::of(64),
+            keepalive: None,
         }
     }
 }
@@ -265,13 +368,11 @@ impl RpcServerConfig {
     /// [`RpcServerConfigError::ZeroIdleTimeout`] or
     /// [`RpcServerConfigError::IdleTimeoutAboveMax`].
     pub fn validate(&self) -> Result<(), RpcServerConfigError> {
-        if self.idle_timeout.is_zero() {
-            return Err(RpcServerConfigError::ZeroIdleTimeout);
-        }
-        if self.idle_timeout > MAX_TIMEOUT {
-            return Err(RpcServerConfigError::IdleTimeoutAboveMax(self.idle_timeout));
-        }
-        Ok(())
+        check_timer(
+            self.idle_timeout,
+            RpcServerConfigError::ZeroIdleTimeout,
+            RpcServerConfigError::IdleTimeoutAboveMax,
+        )
     }
 }
 

@@ -1337,7 +1337,9 @@ fn client_for<B: BulkTransport>(plane: DataPlane<B>) -> RpcClient<B> {
 The deadline travels with the request and the server drops the work once it
 passes; each connection runs a bounded number of handlers and answers through a
 single writer. Further calls wait in a bounded line, and one that finds it full
-fails `Remote` with `RpcStatus::TOO_MANY_CALLS` without running.
+fails `Remote` with `RpcStatus::TOO_MANY_CALLS` without running. An end that
+must notice a peer that is gone without a word (over any carrier) sets
+`keepalive: Some(Keepalive::default())` in its config; it is off by default.
 `RpcServer::bind` (and `bind_with`, taking an `RpcServerConfig`)
 owns its plane's `accept`, so give it a plane that carries nothing but RPC — for
 TCP, its own `TcpBulkTransport` on its own port. To share a plane with other

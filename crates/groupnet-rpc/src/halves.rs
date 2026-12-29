@@ -1,5 +1,6 @@
 //! The two halves of one connection's stream, the same at the client and at
-//! the server: one reads whole frames, one writes the queued ones.
+//! the server: one reads whole frames, one writes the queued ones. The life
+//! signs of the connection itself (Ping, Pong) stay between them.
 
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadHalf, WriteHalf};
 use groupnet_transport::bulk::DataStream;
@@ -53,30 +54,47 @@ pub(crate) fn split<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> FrameReader<'_, S> {
-    /// The next frame, or `None` when the connection must end: the peer closed
+    /// The next frame about a call or a subscription, or `None` when the connection must end: the peer closed
     /// it, a read failed, or the bytes are no frame. Dropping the future loses
     /// what arrived of a frame, so the connection must end then too.
     pub(crate) async fn next(&mut self) -> Option<Received> {
-        let bytes = self
-            .stream
-            .recv_bounded(self.limit.frame_bytes())
-            .await
-            .ok()??;
-        self.pulse.frame_read();
-        let frame = Frame::decode(&bytes).ok()?;
-        Some(Received {
-            frame,
-            bytes: bytes.len(),
-        })
+        loop {
+            let bytes = self
+                .stream
+                .recv_bounded(self.limit.frame_bytes())
+                .await
+                .ok()??;
+            self.pulse.frame_read();
+            match Frame::decode(&bytes).ok()? {
+                Frame::Ping => self.pulse.asked(),
+                // Its bytes were the sign.
+                Frame::Pong => {}
+                frame => {
+                    return Some(Received {
+                        frame,
+                        bytes: bytes.len(),
+                    });
+                }
+            }
+        }
     }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> FrameWriter<'_, S> {
-    /// Writes the frames of `queue`. Returns when every sender is gone or a
+    /// Writes the frames of `queue`, and ahead of them the signs that are due.
+    /// Returns when every sender is gone or a
     /// write fails (the connection is then torn down by its owner).
     pub(crate) async fn drain(&mut self, queue: &mut mpsc::Receiver<Encoded>) {
-        while let Some(frame) = queue.recv().await {
-            self.pulse.writing(true);
+        loop {
+            let (sign, frame) = tokio::select! {
+                biased;
+                sign = self.pulse.due() => (Some(sign), sign.frame().encode()),
+                frame = queue.recv() => match frame {
+                    Some(frame) => (None, frame),
+                    None => return,
+                },
+            };
+            self.pulse.writing(sign.is_none());
             if self
                 .stream
                 .send_bounded_parts(frame.head(), frame.body(), self.limit.frame_bytes())
@@ -85,7 +103,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> FrameWriter<'_, S> {
             {
                 return;
             }
-            self.pulse.writing(false);
+            match sign {
+                Some(sign) => self.pulse.sent(sign),
+                None => self.pulse.writing(false),
+            }
         }
     }
 }

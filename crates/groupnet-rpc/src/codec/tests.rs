@@ -65,6 +65,8 @@ fn samples() -> Vec<Frame> {
             grant: NonZeroU32::MAX,
         },
         Frame::Cancel { id: 17 },
+        Frame::Ping,
+        Frame::Pong,
     ]
 }
 
@@ -78,6 +80,7 @@ fn head_len(frame: &Frame) -> usize {
         Frame::Item { .. } => ITEM_HEAD,
         Frame::End { .. } | Frame::Cancel { .. } => BARE_FRAME,
         Frame::Credit { .. } => CREDIT_FRAME,
+        Frame::Ping | Frame::Pong => TAG_FRAME,
     }
 }
 
@@ -162,6 +165,12 @@ fn the_subscription_layouts_are_the_documented_ones() {
 }
 
 #[test]
+fn the_life_signs_are_a_version_and_a_kind() {
+    assert_eq!(&wire(Frame::Ping)[..], &[VERSION, 8]);
+    assert_eq!(&wire(Frame::Pong)[..], &[VERSION, 9]);
+}
+
+#[test]
 fn a_zero_window_or_grant_is_rejected() {
     let mut subscribe = wire(Frame::Subscribe {
         id: 1,
@@ -187,7 +196,7 @@ fn a_zero_window_or_grant_is_rejected() {
 }
 
 #[test]
-fn bytes_after_an_end_credit_or_cancel_are_rejected() {
+fn bytes_after_a_fixed_size_frame_are_rejected() {
     for frame in [
         Frame::End { id: 1 },
         Frame::Credit {
@@ -195,6 +204,8 @@ fn bytes_after_an_end_credit_or_cancel_are_rejected() {
             grant: NonZeroU32::MIN,
         },
         Frame::Cancel { id: 1 },
+        Frame::Ping,
+        Frame::Pong,
     ] {
         let mut bytes = wire(frame.clone()).to_vec();
         bytes.push(0);
