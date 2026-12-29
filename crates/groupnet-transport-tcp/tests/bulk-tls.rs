@@ -151,6 +151,43 @@ async fn a_client_that_the_policy_judges_loses_its_slot_to_nobody() {
 }
 
 #[tokio::test]
+async fn a_client_waits_when_every_pending_handshake_settled() {
+    let gate = Arc::new(Gate {
+        judging: Notify::new(),
+        open: Semaphore::new(0),
+    });
+    let policy = gate.clone();
+    let (hub, pin) = pinned_hub(|config| TcpTlsConfig {
+        admission: policy,
+        max_handshakes: QueueCapacity::of(2),
+        handshake_share: QueueCapacity::MIN,
+        ..config
+    })
+    .await;
+    let [first, second, third] =
+        ["first", "second", "third"].map(|id| client(id, TOKEN, &hub, pin.clone()));
+    // The address is over its share while a handshake is not judged, so the
+    // hub goes on to accept. Then the policy judges both, and the third client
+    // finds no slot.
+    let held = async { tokio::join!(first.connect(&HUB), second.connect(&HUB)) };
+    let late = async {
+        for _ in 0..2 {
+            gate.judging.notified().await;
+        }
+        let dial = third.connect(&HUB);
+        tokio::pin!(dial);
+        assert!(timeout(QUIET, &mut dial).await.is_err(), "it waits");
+        gate.open.add_permits(3);
+        dial.await
+    };
+    let ends = Box::pin(async { tokio::join!(held, late) });
+    let ((first, second), third) = timeout(2 * SETTLE, ends).await.expect("each dial ends");
+    for dialed in [first, second, third] {
+        dialed.expect("the client is admitted");
+    }
+}
+
+#[tokio::test]
 async fn a_hub_admits_two_unknown_clients_and_frames_flow_both_ways() {
     let (hub, pin) = pinned_hub(|config| config).await;
     let hub = DataPlane::new(hub);

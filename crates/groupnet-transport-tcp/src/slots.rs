@@ -238,6 +238,21 @@ impl Slots {
         }
     }
 
+    /// Takes a slot for a connection from `remote` as [`take`](Self::take)
+    /// does, and waits for one when there is none. The room that
+    /// [`room`](Self::room) saw can go before the connection comes: the
+    /// handshake that would give its slot up can settle meanwhile. Not for
+    /// slots that [`close`](Self::close).
+    #[cfg(feature = "bulk")]
+    pub(crate) async fn wait(self: &Arc<Self>, remote: IpAddr) -> Slot {
+        loop {
+            if let Some(slot) = self.take(remote) {
+                return slot;
+            }
+            self.room().await;
+        }
+    }
+
     /// Gives out no further slot. Pending handshakes keep theirs.
     #[cfg(feature = "link")]
     pub(crate) fn close(&self) {

@@ -124,10 +124,7 @@ async fn accept_loop<S, H, F>(
                 if sock.set_nodelay(true).is_err() {
                     continue;
                 }
-                // Only this loop takes slots, so the room is still there.
-                let Some(slot) = slots.take(remote.ip()) else {
-                    continue;
-                };
+                let slot = slots.wait(remote.ip()).await;
                 handshakes.spawn(attribute(
                     handshake(sock, remote, slot.place(), connection),
                     queue.clone(),
