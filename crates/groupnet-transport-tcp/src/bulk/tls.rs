@@ -10,7 +10,7 @@
 //! 2. The hub accepts any client key at the TLS layer; the TLS handshake
 //!    proves the client holds it.
 //! 3. Inside TLS the client claims its id and presents its credential; the
-//!    hub's [`Admission`](groupnet_transport::admission::Admission) policy
+//!    hub's [`Admission`] policy
 //!    judges them with the client's socket address, the accepted id must be
 //!    the claimed one, and the hub answers with its own id, which the client
 //!    checks against the hub it dialed.
@@ -33,7 +33,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use groupnet_core::NodeId;
+use groupnet_transport::admission::{AcceptedPeer, Admission, AdmissionError, JoinRequest};
 use groupnet_transport::bulk::{AdmissionHandshake, BulkTransport};
+use groupnet_transport::link::LinkFuture;
 use rustls::crypto::CryptoProvider;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -48,6 +50,7 @@ use super::accept::{Bounds, Listener};
 use super::endpoint::{PeerEndpoint, Peers};
 use super::{Identity, TcpBulkTransport, TcpHostEndpointError};
 use crate::handshake::check_id;
+use crate::slots::Place;
 
 /// The admission exchange inside TLS. Neither the claim nor the credential is
 /// visible on the network, and the credential reaches only the pinned hub.
@@ -141,6 +144,28 @@ impl AsyncWrite for TcpTlsStream {
     }
 }
 
+/// The policy of a hub for one connection. The connection keeps its handshake
+/// slot from the call of the policy on: the policy may use the credential up,
+/// and a client that then lost its slot could not present it again.
+#[derive(Debug)]
+struct Judging {
+    policy: Arc<dyn Admission>,
+    place: Place,
+}
+
+impl Admission for Judging {
+    fn admit<'a>(
+        &'a self,
+        request: JoinRequest<'a>,
+    ) -> LinkFuture<'a, Result<AcceptedPeer, AdmissionError>> {
+        if self.place.settle() {
+            return self.policy.admit(request);
+        }
+        let lost = io::Error::from(io::ErrorKind::ConnectionAborted);
+        Box::pin(std::future::ready(Err(lost.into())))
+    }
+}
+
 impl TcpBulkTransport<TcpTls> {
     /// Binds a TLS hub for `local` that admits clients through
     /// [`TcpTlsConfig::admission`] and authenticates with
@@ -176,19 +201,17 @@ impl TcpBulkTransport<TcpTls> {
             listener,
             bounds,
             identity.clone(),
-            move |sock, remote, slot| {
+            move |sock, remote, place, slot| {
                 let identity = accepting.clone();
                 let acceptor = acceptor.clone();
-                let admission = admission.clone();
+                let admission = Judging {
+                    policy: admission.clone(),
+                    place,
+                };
                 async move {
                     let (mut stream, peer_key) = session::accept(sock, &acceptor).await?;
                     let from = HANDSHAKE
-                        .accept(
-                            &mut stream,
-                            &identity.local,
-                            Some(admission.as_ref()),
-                            Some(remote),
-                        )
+                        .accept(&mut stream, &identity.local, Some(&admission), Some(remote))
                         .await?;
                     let stream = TcpTlsStream {
                         stream: TlsStream::Server(stream),

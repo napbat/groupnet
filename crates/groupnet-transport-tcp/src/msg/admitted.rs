@@ -381,6 +381,7 @@ impl Managed {
         let Some(mut slot) = self.pending_inbound.take(remote.ip()) else {
             return;
         };
+        let place = slot.place();
         let managed = self.clone();
         let weak = Arc::downgrade(inner);
         let local = inner.local.clone();
@@ -392,6 +393,10 @@ impl Managed {
                 let mut socket = socket;
                 let hello = read_hello(&mut socket).await?;
                 if hello.node == local {
+                    return Err(denied());
+                }
+                // The policy may use the credential up, so the slot stays.
+                if !place.settle() {
                     return Err(denied());
                 }
                 let accepted = managed.authorize(&hello, Some(remote)).await?;

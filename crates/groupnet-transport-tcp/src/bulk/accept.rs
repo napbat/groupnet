@@ -15,7 +15,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
 use super::Identity;
-use crate::slots::{Slot, Slots};
+use crate::slots::{Place, Slot, Slots};
 
 /// One attributed connection, or a listener error for `accept` to return.
 type Accepted<S> = io::Result<(NodeId, S)>;
@@ -49,9 +49,9 @@ impl<S> Drop for Listener<S> {
 
 impl<S: Send + 'static> Listener<S> {
     /// Starts the accept loop on `listener`. `handshake` attributes one
-    /// accepted connection (its remote address and, when the mode bounds live
-    /// connections, its connection permit given); it runs under
-    /// `identity.handshake_timeout`.
+    /// accepted connection (its remote address, its place among the pending
+    /// handshakes and, when the mode bounds live connections, its connection
+    /// permit given); it runs under `identity.handshake_timeout`.
     pub(super) fn spawn<H, F>(
         listener: TcpListener,
         bounds: Bounds,
@@ -59,7 +59,7 @@ impl<S: Send + 'static> Listener<S> {
         handshake: H,
     ) -> Self
     where
-        H: Fn(TcpStream, SocketAddr, Option<OwnedSemaphorePermit>) -> F + Send + 'static,
+        H: Fn(TcpStream, SocketAddr, Place, Option<OwnedSemaphorePermit>) -> F + Send + 'static,
         F: Future<Output = Accepted<S>> + Send + 'static,
     {
         let (queue, accepted) = mpsc::channel(bounds.accept_queue.get());
@@ -82,8 +82,8 @@ impl<S: Send + 'static> Listener<S> {
 }
 
 /// Accepts connections while handshake slots (and connection slots, when
-/// bounded) are free, or an address over its share gives one up, and gives each
-/// its own deadline-bounded handshake task.
+/// bounded) are free, or a pending handshake gives one up, and gives each its
+/// own deadline-bounded handshake task.
 /// Listener errors are forwarded to `accept`; handshake failures only drop
 /// their own connection. Pending handshakes are owned here and cancelled with
 /// the loop.
@@ -95,7 +95,7 @@ async fn accept_loop<S, H, F>(
     handshake: H,
 ) where
     S: Send + 'static,
-    H: Fn(TcpStream, SocketAddr, Option<OwnedSemaphorePermit>) -> F,
+    H: Fn(TcpStream, SocketAddr, Place, Option<OwnedSemaphorePermit>) -> F,
     F: Future<Output = Accepted<S>> + Send + 'static,
 {
     let slots = Slots::new(bounds.max_handshakes, bounds.handshake_share);
@@ -125,7 +125,7 @@ async fn accept_loop<S, H, F>(
                     continue;
                 };
                 handshakes.spawn(attribute(
-                    handshake(sock, remote, connection),
+                    handshake(sock, remote, slot.place(), connection),
                     queue.clone(),
                     identity.clone(),
                     slot,
@@ -143,17 +143,21 @@ async fn accept_loop<S, H, F>(
 /// Attributes one accepted connection. The handshake slot is held until the
 /// connection is queued, so stalled and unconsumed connections share one
 /// bound. A handshake that fails, misses its deadline or loses its slot to
-/// another address is counted before its socket closes.
+/// another connection is counted before its socket closes.
 async fn attribute<S>(
     handshake: impl Future<Output = Accepted<S>>,
     queue: mpsc::Sender<Accepted<S>>,
     identity: Arc<Identity>,
     mut slot: Slot,
 ) {
+    let place = slot.place();
     let admitted = async {
         let Ok(Ok(accepted)) = timeout(identity.handshake_timeout, handshake).await else {
             return false;
         };
+        if !place.settle() {
+            return false;
+        }
         let _ = queue.send(Ok(accepted)).await;
         true
     };

@@ -15,8 +15,8 @@ use crate::slots::DEFAULT_SHARE;
 pub struct TcpAdmissionConfig {
     /// Maximum handshakes executing concurrently per direction, including custom
     /// policy work. Inbound and outbound each have this capacity. A socket that
-    /// arrives when all inbound ones are taken is closed, unless an address is
-    /// over its [`pending_share`](Self::pending_share). Default: 64.
+    /// arrives when all inbound ones are taken is closed, unless an older one
+    /// gives way ([`pending_share`](Self::pending_share)). Default: 64.
     pub max_pending: QueueCapacity,
     /// Of the inbound ones, how many one address keeps when all are taken. While some are
     /// free, an address may take every one of them. When none is, and an
@@ -25,7 +25,10 @@ pub struct TcpAdmissionConfig {
     /// keep nobody else out. The addresses of one IPv6 /64 count as one.
     /// Raise it where many clients behind one address (a NAT or a proxy) and
     /// other clients connect in the same moment; at `max_pending` or above
-    /// it, no connection gives way. Default: 4.
+    /// it, this rule is off. When no address is over its share, a new
+    /// connection takes the place of the oldest one, once that one is older
+    /// than a second.
+    /// A connection that the policy judges gives nothing up. Default: 4.
     pub pending_share: QueueCapacity,
     /// Maximum live admitted identities and dynamically learned dial addresses.
     /// Duplicate live identities are rejected. Registered bootstrap addresses

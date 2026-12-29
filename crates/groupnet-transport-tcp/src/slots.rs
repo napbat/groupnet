@@ -5,18 +5,32 @@
 //! connect at once while there is room. When no slot is free and one address
 //! holds more than its share, the oldest pending handshake of the address that
 //! holds the most gives its slot up. So connections that say nothing keep out
-//! only themselves, and a listener whose slots are spread over many addresses
-//! drops nobody.
+//! only themselves.
+//!
+//! When the slots are spread over many addresses and none is over its share,
+//! the oldest pending handshake gives its slot up once it is older than
+//! [`STALE`]. A handshake that is under way takes a few round trips, and a
+//! silent one lasts until its deadline.
+//!
+//! A handshake whose claim the listener judges, or judged, gives nothing up
+//! ([`Place::settle`]): a policy may use a credential up, and the peer could
+//! not present it again.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use groupnet_transport::QueueCapacity;
 use tokio::sync::{Notify, oneshot};
+use tokio::time::Instant;
 
 /// Slots that one address keeps when no slot is free, by default.
 pub(crate) const DEFAULT_SHARE: QueueCapacity = QueueCapacity::of(4);
+
+/// The age from which a pending handshake gives its slot to a new connection
+/// when no slot is free and no address is over its share.
+const STALE: Duration = Duration::from_secs(1);
 
 /// Who connects: an IPv4 address, or the /64 network of an IPv6 address,
 /// because one host commonly chooses among all addresses of its /64.
@@ -60,6 +74,9 @@ struct State {
 #[derive(Debug)]
 struct Held {
     source: Source,
+    since: Instant,
+    /// Whether the handshake keeps its slot ([`Place::settle`]).
+    settled: bool,
     _keep: oneshot::Sender<()>,
 }
 
@@ -71,20 +88,60 @@ pub(crate) struct Slot {
     lost: oneshot::Receiver<()>,
 }
 
+/// Names one [`Slot`] inside the handshake that runs under it.
+#[derive(Clone, Debug)]
+pub(crate) struct Place {
+    slots: Arc<Slots>,
+    id: u64,
+}
+
+impl Place {
+    /// Keeps the slot for this handshake from now on. `false` when another
+    /// connection took it already: the handshake then ends without a judgment.
+    pub(crate) fn settle(&self) -> bool {
+        match self.slots.lock().held.get_mut(&self.id) {
+            Some(held) => {
+                held.settled = true;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 impl State {
-    /// The oldest handshake of the source that holds the most slots, if that
-    /// is more than `share`.
-    fn crowding(&self, share: usize) -> Option<u64> {
+    /// The handshake that gives its slot up when none is free: the oldest one
+    /// of the source that holds the most slots, if that is more than `share`,
+    /// else the oldest one of all, if it is [`STALE`].
+    fn yielding(&self, share: usize, now: Instant) -> Option<u64> {
         // The first entry of a source is its oldest one.
-        let mut sources: HashMap<Source, (usize, u64)> = HashMap::new();
+        let mut sources: HashMap<Source, (usize, Option<u64>)> = HashMap::new();
         for (&id, held) in &self.held {
-            sources.entry(held.source).or_insert((0, id)).0 += 1;
+            let (count, oldest) = sources.entry(held.source).or_default();
+            *count += 1;
+            if !held.settled {
+                oldest.get_or_insert(id);
+            }
         }
         sources
             .into_values()
             .filter(|(count, _)| *count > share)
+            .filter_map(|(count, oldest)| Some((count, oldest?)))
             .max_by_key(|&(count, oldest)| (count, std::cmp::Reverse(oldest)))
             .map(|(_, oldest)| oldest)
+            .or_else(|| {
+                self.oldest()
+                    .filter(|(_, since)| now.duration_since(*since) >= STALE)
+                    .map(|(id, _)| id)
+            })
+    }
+
+    /// The oldest handshake that is not settled, and when it began.
+    fn oldest(&self) -> Option<(u64, Instant)> {
+        self.held
+            .iter()
+            .find(|(_, held)| !held.settled)
+            .map(|(&id, held)| (id, held.since))
     }
 }
 
@@ -104,15 +161,17 @@ impl Slots {
     }
 
     /// Takes a slot for a connection from `remote`. When none is free, an
-    /// address over its share gives one up; `None` when no address is.
+    /// address over its share or a stale handshake gives one up; `None` when
+    /// there is neither.
     pub(crate) fn take(self: &Arc<Self>, remote: IpAddr) -> Option<Slot> {
         let mut state = self.lock();
         if state.closed {
             return None;
         }
+        let now = Instant::now();
         if state.held.len() >= self.max {
-            let oldest = state.crowding(self.share)?;
-            state.held.remove(&oldest);
+            let yielding = state.yielding(self.share, now)?;
+            state.held.remove(&yielding);
         }
         let id = state.next;
         state.next += 1;
@@ -121,6 +180,8 @@ impl Slots {
             id,
             Held {
                 source: Source::of(remote),
+                since: now,
+                settled: false,
                 _keep: keep,
             },
         );
@@ -136,14 +197,22 @@ impl Slots {
     #[cfg(feature = "bulk")]
     pub(crate) async fn room(&self) {
         loop {
-            {
+            let oldest = {
                 let state = self.lock();
-                if state.held.len() < self.max || state.crowding(self.share).is_some() {
+                let yielding = || state.yielding(self.share, Instant::now());
+                if state.held.len() < self.max || yielding().is_some() {
                     return;
                 }
-            }
+                state.oldest()
+            };
             // A slot given back since the check left its wake-up behind.
-            self.freed.notified().await;
+            let freed = self.freed.notified();
+            match oldest {
+                Some((_, since)) => {
+                    let _ = tokio::time::timeout_at(since + STALE, freed).await;
+                }
+                None => freed.await,
+            }
         }
     }
 
@@ -165,6 +234,14 @@ impl Slots {
 }
 
 impl Slot {
+    /// The name of the slot for the handshake that runs under it.
+    pub(crate) fn place(&self) -> Place {
+        Place {
+            slots: self.slots.clone(),
+            id: self.id,
+        }
+    }
+
     /// Runs `handshake` while the slot is held; `None` once another connection
     /// took the slot, and the handshake is dropped.
     pub(crate) async fn hold<F: Future>(&mut self, handshake: F) -> Option<F::Output> {
@@ -233,6 +310,46 @@ mod tests {
             }
         }
         assert!(!lost(&mut honest));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn many_addresses_with_silent_connections_keep_nobody_out_for_long() {
+        let slots = slots(4, 4);
+        let mut held: Vec<Slot> = (1..5)
+            .map(|host| slots.take(other(host)).expect("free"))
+            .collect();
+        assert!(slots.take(other(5)).is_none(), "nobody is stale yet");
+        tokio::time::advance(STALE).await;
+        let _newcomer = slots.take(other(5)).expect("the oldest is stale");
+        let gone: Vec<bool> = held.iter_mut().map(lost).collect();
+        assert_eq!(gone, [true, false, false, false]);
+    }
+
+    #[cfg(feature = "bulk")]
+    #[tokio::test(start_paused = true)]
+    async fn a_listener_waits_for_a_stale_handshake_and_no_longer() {
+        let slots = slots(2, 2);
+        let _held: Vec<Slot> = (1..3)
+            .map(|host| slots.take(other(host)).expect("free"))
+            .collect();
+        let start = Instant::now();
+        let room = tokio::time::timeout(10 * STALE, slots.room()).await;
+        assert!(room.is_ok(), "a silent connection keeps the listener");
+        assert!(start.elapsed() < 2 * STALE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_handshake_that_is_judged_keeps_its_slot() {
+        let slots = slots(2, 1);
+        let mut judged = slots.take(STRANGER).expect("free");
+        assert!(judged.place().settle());
+        let mut silent = slots.take(STRANGER).expect("free");
+        let _next = slots.take(other(1)).expect("the silent one goes");
+        assert!(lost(&mut silent) && !lost(&mut judged));
+        assert!(!silent.place().settle(), "a lost slot is not judged");
+        tokio::time::advance(STALE).await;
+        let _last = slots.take(other(2)).expect("the stale one goes");
+        assert!(!lost(&mut judged));
     }
 
     #[test]

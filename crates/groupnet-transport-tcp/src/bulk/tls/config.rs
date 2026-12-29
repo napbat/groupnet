@@ -39,8 +39,8 @@ pub struct TcpTlsConfig {
     pub handshake_timeout: Duration,
     /// Accepted connections held at once between `accept(2)` and
     /// `accept`: handshaking or waiting in the queue. At the bound, new
-    /// connections wait in the kernel backlog, unless an address is over its
-    /// [`handshake_share`](Self::handshake_share). Default: 64.
+    /// connections wait in the kernel backlog, until an older one gives way
+    /// ([`handshake_share`](Self::handshake_share)). Default: 64.
     pub max_handshakes: QueueCapacity,
     /// Of these, how many one address keeps when all are taken. While some are
     /// free, an address may take every one of them. When none is, and an
@@ -49,7 +49,10 @@ pub struct TcpTlsConfig {
     /// keep nobody else out. The addresses of one IPv6 /64 count as one.
     /// Raise it where many clients behind one address (a NAT or a proxy) and
     /// other clients connect in the same moment; at `max_handshakes` or above
-    /// it, no connection gives way. Default: 4.
+    /// it, this rule is off. When no address is over its share, a new
+    /// connection takes the place of the oldest one, once that one is older
+    /// than a second.
+    /// A connection that the policy judges gives nothing up. Default: 4.
     pub handshake_share: QueueCapacity,
     /// Admitted connections buffered until `accept` takes them. Default: 64.
     pub accept_queue: QueueCapacity,

@@ -44,7 +44,7 @@ rustls = { workspace = true, optional = true }
 tokio-rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "test-util"] }
 tokio-util = { workspace = true, features = ["rt"] }
 groupnet-testkit = { path = "../groupnet-testkit", features = ["cluster"] }
 # The TLS data-plane suite runs RPC calls and a subscription over it.

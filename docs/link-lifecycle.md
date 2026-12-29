@@ -28,7 +28,8 @@ Managed direct TCP reserves `TcpAdmissionConfig::max_pending` handshake slots
 application policy work. Outbound saturation therefore cannot consume the slots
 needed to resolve simultaneous inbound dials, even at a one-slot setting. When
 every inbound slot is taken, an address that holds more than `pending_share` of
-them gives its oldest one up to a new socket. Both
+them gives its oldest one up to a new socket, else the oldest handshake of all
+does once it is older than a second. One that the policy judges stays. Both
 directions retain the configured handshake deadline and shutdown cancellation.
 
 Managed IPC (`IpcLink`, `IpcTransport::bind_admitted`) follows the same

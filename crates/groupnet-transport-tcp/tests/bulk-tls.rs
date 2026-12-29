@@ -23,8 +23,9 @@ use groupnet_transport_tcp::{
     Admission, QueueCapacity, TcpBulkTransport, TcpTls, TcpTlsConfig, TcpTlsConfigError,
     TcpTlsDialConfig, TcpTlsKey, TcpTlsPublicKey,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::{Notify, Semaphore};
 use tokio::time::timeout;
 
 /// Failure-report bound for socket progress; no test waits on it to pass.
@@ -62,6 +63,26 @@ impl Admission for Token {
     }
 }
 
+/// Admits everyone, each when the test gives a permit.
+#[derive(Debug)]
+struct Gate {
+    judging: Notify,
+    open: Semaphore,
+}
+
+impl Admission for Gate {
+    fn admit<'a>(
+        &'a self,
+        request: JoinRequest<'a>,
+    ) -> LinkFuture<'a, Result<AcceptedPeer, AdmissionError>> {
+        Box::pin(async move {
+            self.judging.notify_one();
+            let _ = self.open.acquire().await;
+            Ok(AcceptedPeer::new(request.claimed.clone()))
+        })
+    }
+}
+
 /// A dial-only client presenting `credential` that knows only the hub's
 /// address and pinned key.
 fn client(
@@ -93,6 +114,40 @@ async fn pinned_hub(
         .await
         .expect("bind hub");
     (hub, pin)
+}
+
+#[tokio::test]
+async fn a_client_that_the_policy_judges_loses_its_slot_to_nobody() {
+    let gate = Arc::new(Gate {
+        judging: Notify::new(),
+        open: Semaphore::new(0),
+    });
+    let policy = gate.clone();
+    let (hub, pin) = pinned_hub(|config| TcpTlsConfig {
+        admission: policy,
+        max_handshakes: QueueCapacity::of(2),
+        handshake_share: QueueCapacity::MIN,
+        ..config
+    })
+    .await;
+    let address = hub.local_addr().expect("address");
+    let honest = client("honest", TOKEN, &hub, pin);
+    let dial = async { honest.connect(&HUB).await.map(drop) };
+    let flood = async {
+        gate.judging.notified().await;
+        // The client is the oldest of the two slots, and its address is over
+        // its share.
+        let mut first = TcpStream::connect(address).await.expect("silent");
+        let _second = TcpStream::connect(address).await.expect("silent");
+        let read = timeout(SETTLE, first.read(&mut [0])).await;
+        gate.open.add_permits(1);
+        read.expect("the older silent connection goes")
+    };
+    let (dialed, closed) = timeout(2 * SETTLE, async { tokio::join!(dial, flood) })
+        .await
+        .expect("both end");
+    assert!(matches!(closed, Ok(0) | Err(_)));
+    dialed.expect("the client is admitted");
 }
 
 #[tokio::test]
