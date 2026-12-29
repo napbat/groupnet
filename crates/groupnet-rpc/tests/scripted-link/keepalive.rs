@@ -52,6 +52,11 @@ impl Pair {
         Self::with_ends(keepalive, keepalive, slow)
     }
 
+    /// A pair whose client alone has a keepalive.
+    fn start_client_only() -> Self {
+        Self::with_ends(None, Some(keepalive()), false)
+    }
+
     /// A pair whose ends have a keepalive each.
     fn with_ends(server: Option<Keepalive>, client: Option<Keepalive>, slow: bool) -> Self {
         let net = MemBulkNet::new();
@@ -196,4 +201,35 @@ async fn without_a_keepalive_only_the_timeout_of_the_call_ends_it() {
     pair.dead.store(true, Ordering::SeqCst);
     assert!(timeout(10 * BOUND, &mut call).await.is_err());
     assert_eq!(call.await.expect("call task"), Err(RpcError::Timeout));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_end_that_slept_with_an_open_question_asks_again() {
+    let pair = Pair::start_client_only();
+    let call = tokio::spawn(pair.call(Bytes::from_static(b"held"), 100 * HOUR));
+    settle().await;
+    // The question is asked, and it gets lost.
+    pair.dead.store(true, Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(10) + TIMER_STEP).await;
+    settle().await;
+    pair.dead.store(false, Ordering::SeqCst);
+    // The clock jumps past the end of the wait, as it does when a machine wakes.
+    tokio::time::advance(24 * HOUR).await;
+    settle().await;
+    assert!(!call.is_finished(), "the sleep is no sign of a lost peer");
+    pair.gate.add_permits(1);
+    assert_eq!(
+        call.await.expect("call task"),
+        Ok(Bytes::from_static(b"held"))
+    );
+}
+
+/// A timer fires at the next whole millisecond after its deadline.
+const TIMER_STEP: Duration = Duration::from_millis(2);
+
+/// Lets every task that is ready run, without moving the clock.
+async fn settle() {
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
 }

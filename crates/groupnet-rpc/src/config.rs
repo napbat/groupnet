@@ -128,6 +128,10 @@ fn check_timer<E>(value: Duration, zero: E, above_max: fn(Duration) -> E) -> Res
 /// with the interval of one below the timeout of the other: a receiving end
 /// then says unasked that it lives.
 ///
+/// An end whose process or machine slept asks anew when it wakes, and gives up
+/// nobody for the time that it slept itself. A peer that stayed awake does not
+/// know of the sleep, and gives the sleeping end up.
+///
 /// This is not the `idle_timeout`, which ends a connection that works and that
 /// nobody uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -196,6 +196,7 @@ impl Pulse {
             }
             // Asking first, also when much more time passed than the
             // interval: a process that slept judges nobody by its own sleep.
+            // The same holds when it slept while it waited for an answer.
             {
                 let mut signs = lock(&self.signs);
                 signs.question = Question::Waiting(Instant::now());
@@ -212,7 +213,14 @@ impl Pulse {
                     }
                 };
                 let give_up = since + keepalive.timeout();
-                if Instant::now() >= give_up {
+                let now = Instant::now();
+                if now >= give_up + keepalive.timeout() {
+                    // This wait ended far too late: the process or the machine
+                    // slept, and the answer can stand unread or be lost. Ask
+                    // again.
+                    break;
+                }
+                if now >= give_up {
                     return;
                 }
                 tokio::select! {
