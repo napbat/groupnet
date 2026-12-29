@@ -55,7 +55,7 @@ use std::time::Duration;
 
 use groupnet_core::NodeId;
 use groupnet_transport::auth::ClusterSecret;
-use groupnet_transport::bulk::BulkTransport;
+use groupnet_transport::bulk::{BulkTransport, DialError, DialErrorKind};
 use groupnet_transport::{MAX_NODE_ID_BYTES, NodeIdError, QueueCapacity, validate_node_id};
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 use tokio::time::timeout;
@@ -209,12 +209,7 @@ impl Identity {
     async fn dialed<T>(&self, handshake: impl Future<Output = io::Result<T>>) -> io::Result<T> {
         let dialed = timeout(self.handshake_timeout, handshake)
             .await
-            .unwrap_or_else(|_| {
-                Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "peer missed the handshake deadline",
-                ))
-            });
+            .unwrap_or_else(|_| Err(io::Error::from(DialError::new(DialErrorKind::TimedOut))));
         if dialed.is_err() {
             self.refused();
         }

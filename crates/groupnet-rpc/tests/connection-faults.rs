@@ -7,7 +7,7 @@
 //! * a client that goes away ends its server-side connection task;
 //! * a server killed mid-call fails that call `ConnectionLost`, and a
 //!   restarted server is reached by the next call over a fresh connection;
-//! * an unregistered peer is `Unreachable`;
+//! * an unregistered peer is `Unreachable`, with the cause of the transport;
 //! * a call whose timeout ends during the connect, or while it waits for
 //!   another call's dial, is `NotSent`, not `Timeout`: no connection opened,
 //!   so nothing was sent (napbat/groupnet#12);
@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use groupnet_core::NodeId;
-use groupnet_rpc::{RpcClient, RpcError, RpcServer, RpcServerHandle, RpcStatus};
+use groupnet_rpc::{DialErrorKind, RpcClient, RpcError, RpcServer, RpcServerHandle, RpcStatus};
 use groupnet_testkit::cluster::eventually;
 use groupnet_transport::bulk::{BulkTransport, DataPlane};
 use groupnet_transport_mem::{MemBulkNet, MemBulkTransport};
@@ -211,7 +211,7 @@ async fn an_unregistered_peer_is_unreachable() {
         client
             .call(&NodeId::new("nobody"), Bytes::from_static(b"hi"), CALL)
             .await,
-        Err(RpcError::Unreachable)
+        Err(RpcError::Unreachable(DialErrorKind::UnknownPeer.into()))
     );
 }
 
@@ -270,7 +270,7 @@ async fn a_deadline_that_ends_during_the_connect_is_not_sent() {
     );
     assert_eq!(
         dialing.await.expect("call task"),
-        Err(RpcError::Unreachable),
+        Err(RpcError::Unreachable(DialErrorKind::TimedOut.into())),
         "the connect timeout ended first"
     );
 }
@@ -330,6 +330,6 @@ async fn a_shut_down_server_drops_its_connections_and_stops_accepting() {
         second
             .call(&NodeId::new("s"), Bytes::from_static(b"hi"), CALL)
             .await,
-        Err(RpcError::Unreachable)
+        Err(RpcError::Unreachable(DialErrorKind::UnknownPeer.into()))
     );
 }

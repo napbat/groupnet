@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use groupnet_core::NodeId;
-use groupnet_rpc::{RpcClient, RpcError, RpcServer, RpcStatus, SubscriptionSink};
+use groupnet_rpc::{DialErrorKind, RpcClient, RpcError, RpcServer, RpcStatus, SubscriptionSink};
 use groupnet_testkit::cluster::eventually_within;
 use groupnet_transport::Bytes;
 use groupnet_transport::admission::{AcceptedPeer, AdmissionError, JoinRequest};
@@ -335,7 +335,9 @@ async fn dial_only_clients_call_and_subscribe_over_rpc() {
         intruder
             .call(&HUB, Bytes::from_static(b"ping"), SETTLE)
             .await,
-        Err(RpcError::Unreachable)
+        Err(RpcError::Unreachable(
+            DialErrorKind::CredentialRefused.into()
+        ))
     );
     intruder.shutdown();
     server.shutdown();
@@ -463,4 +465,58 @@ fn hub_config(refine: impl FnOnce(TcpTlsConfig) -> TcpTlsConfig) -> TcpTlsConfig
         TcpTlsKey::generate().expect("key"),
         Arc::new(Token),
     ))
+}
+
+/// The RPC client keeps the cause of a failed dial, so a program can tell a
+/// person what to do.
+#[tokio::test]
+async fn an_rpc_client_names_the_cause_of_a_failed_dial() {
+    async fn cause(transport: TcpBulkTransport<TcpTls>) -> DialErrorKind {
+        let caller = RpcClient::new(DataPlane::new(transport));
+        match caller.call(&HUB, Bytes::new(), SETTLE).await {
+            Err(RpcError::Unreachable(error)) => error.kind(),
+            other => panic!("the dial fails: {other:?}"),
+        }
+    }
+    let dialer = || {
+        TcpBulkTransport::dial_only_tls(
+            NodeId::new("caller"),
+            TcpTlsDialConfig {
+                credential: TOKEN.to_vec(),
+                ..TcpTlsDialConfig::default()
+            },
+        )
+        .expect("valid client")
+    };
+    let (hub, pin) = pinned_hub(|config| config).await;
+    let address = hub.local_addr().expect("a listener");
+
+    assert_eq!(cause(dialer()).await, DialErrorKind::UnknownPeer);
+
+    let misled = dialer();
+    let other = TcpTlsKey::generate().expect("other key");
+    misled.register_peer(HUB.clone(), address, other.public_key().clone());
+    assert_eq!(cause(misled).await, DialErrorKind::WrongPeer);
+
+    // No resolver asks the network for a label above 63 bytes.
+    let nameless = dialer();
+    nameless
+        .register_peer_host(
+            HUB.clone(),
+            format!("{}.invalid:1", "x".repeat(64)),
+            pin.clone(),
+        )
+        .expect("a well-formed endpoint");
+    assert_eq!(cause(nameless).await, DialErrorKind::NameNotFound);
+
+    let late = dialer();
+    late.register_peer(HUB.clone(), address, pin);
+    drop(hub);
+    // The listener's task closes the socket after the drop.
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while tokio::net::TcpStream::connect(address).await.is_ok() {
+        assert!(tokio::time::Instant::now() < deadline, "the port closes");
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(cause(late).await, DialErrorKind::Refused);
 }

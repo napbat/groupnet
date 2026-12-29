@@ -98,6 +98,14 @@ ordered, through `groupnet-rpc`.
   `TcpBulkTransport<TcpTls>` (feature `tls`) is the data plane for clients
   over a network, section 3.1.
 
+A dial that fails says why in terms every binding shares: `DialError`
+(`groupnet_transport::bulk`) with a `DialErrorKind`: `UnknownPeer`,
+`NameNotFound`, `Refused`, `TimedOut`, `WrongPeer`, `CredentialRefused` or
+`Other`, each with the carrier's own error as its source. A transport puts it
+anywhere in the source chain of its error, whose type stays its own, and
+`RpcError::Unreachable` carries it to the caller. A hub does not say why its
+policy refused a claim.
+
 ### 3.1 TCP clients over TLS
 
 API (feature `tls`; the facade's `tls` with `tcp`):

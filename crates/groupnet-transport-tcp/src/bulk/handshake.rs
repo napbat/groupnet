@@ -28,6 +28,7 @@ use std::io;
 
 use groupnet_core::NodeId;
 use groupnet_transport::auth::{ClusterSecret, NONCE_LEN, TAG_LEN, fresh_nonce};
+use groupnet_transport::bulk::{DialError, DialErrorKind};
 use groupnet_transport::framing::write_vectored;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned};
@@ -137,7 +138,11 @@ pub(crate) async fn dial(
     let mut tag = [0; TAG_LEN];
     sock.read_exact(&mut tag).await?;
     if acceptor != *peer {
-        return Err(refused("peer answered for another node id"));
+        return Err(DialError::with_source(
+            DialErrorKind::WrongPeer,
+            refused("peer answered for another node id"),
+        )
+        .into());
     }
     let transcript = Transcript {
         dialer: local,
@@ -146,7 +151,11 @@ pub(crate) async fn dial(
         acceptor_nonce: &acceptor_nonce,
     };
     if !transcript.verify(secret, ACCEPTOR, &tag) {
-        return Err(refused("peer failed cluster authentication"));
+        return Err(DialError::with_source(
+            DialErrorKind::WrongPeer,
+            refused("peer failed cluster authentication"),
+        )
+        .into());
     }
     write_vectored(sock, &[&transcript.tag(secret, DIALER)]).await
 }

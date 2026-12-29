@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use groupnet_core::NodeId;
-use groupnet_transport::bulk::{BulkTransport, DataPlane};
+use groupnet_transport::bulk::{BulkTransport, DataPlane, DialError, DialErrorKind};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::time::{Instant, timeout_at};
 
@@ -380,8 +380,10 @@ impl<B: BulkTransport> Inner<B> {
         let connect_by = Instant::now() + self.config.connect_timeout;
         let stream = match timeout_at(connect_by.min(deadline), self.plane.connect(to)).await {
             Ok(Ok(stream)) => stream,
-            Ok(Err(_)) => return Err(RpcError::Unreachable),
-            Err(_) if connect_by <= deadline => return Err(RpcError::Unreachable),
+            Ok(Err(error)) => return Err(RpcError::Unreachable(DialError::of(error))),
+            Err(_) if connect_by <= deadline => {
+                return Err(RpcError::Unreachable(DialErrorKind::TimedOut.into()));
+            }
             // The call's own deadline ended during the connect: no
             // connection opened, so nothing was sent (napbat/groupnet#12).
             Err(_) => return Err(RpcError::NotSent),

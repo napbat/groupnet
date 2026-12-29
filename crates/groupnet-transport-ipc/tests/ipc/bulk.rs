@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use groupnet_core::NodeId;
-use groupnet_rpc::{RpcClient, RpcError, RpcServer};
+use groupnet_rpc::{DialErrorKind, RpcClient, RpcError, RpcServer};
 use groupnet_testkit::cluster::eventually_within;
 use groupnet_transport::Bytes;
 use groupnet_transport::admission::{AcceptedPeer, AdmissionError, JoinRequest};
@@ -209,7 +209,9 @@ async fn a_dial_only_client_calls_the_hub_over_rpc() {
         intruder
             .call(&HUB, Bytes::from_static(b"ping"), SETTLE)
             .await,
-        Err(RpcError::Unreachable)
+        Err(RpcError::Unreachable(
+            DialErrorKind::CredentialRefused.into()
+        ))
     );
     caller.shutdown();
     intruder.shutdown();

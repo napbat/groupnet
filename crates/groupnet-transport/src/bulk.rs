@@ -22,7 +22,9 @@
 //! * [`DataPlane`] — a small handle that turns a bound
 //!   [`BulkTransport`] into `connect` / `accept`
 //!   returning framed [`DataStream`]s.
+//! * [`DialError`] — why a dial gave no stream, in terms every binding shares.
 
+mod dial;
 mod framing;
 
 use std::fmt;
@@ -32,6 +34,7 @@ use std::sync::Arc;
 use futures_util::io::{AsyncRead, AsyncWrite};
 use groupnet_core::NodeId;
 
+pub use dial::{DialError, DialErrorKind};
 pub use framing::DataStream;
 
 /// A reliable, ordered, bidirectional byte-stream transport — the data plane.
@@ -46,7 +49,8 @@ pub trait BulkTransport: Send + Sync + 'static {
     /// `tokio_util::compat`.
     type Stream: AsyncRead + AsyncWrite + Send + Unpin + 'static;
 
-    /// Opens a stream to `to`.
+    /// Opens a stream to `to`. An error that carries a [`DialError`] tells a
+    /// consumer the cause ([`DialError::of`]).
     fn connect(
         &self,
         to: &NodeId,

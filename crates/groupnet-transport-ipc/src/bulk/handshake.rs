@@ -23,6 +23,7 @@ use std::io;
 
 use groupnet_core::NodeId;
 use groupnet_transport::admission::{Admission, JoinRequest, MAX_CREDENTIAL_BYTES};
+use groupnet_transport::bulk::{DialError, DialErrorKind};
 use groupnet_transport::framing::{LengthHeader, write_vectored};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use zerocopy::{FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned};
@@ -115,11 +116,15 @@ pub(super) async fn dial(
     .await?;
     match sock.read_u8().await? {
         ACCEPTED => {}
-        REFUSED => return Err(refused("peer refused this endpoint")),
+        REFUSED => return Err(DialError::new(DialErrorKind::CredentialRefused).into()),
         _ => return Err(invalid("unknown bulk handshake status")),
     }
     if read_id(sock).await? != *peer {
-        return Err(refused("peer answered for another node id"));
+        return Err(DialError::with_source(
+            DialErrorKind::WrongPeer,
+            refused("peer answered for another node id"),
+        )
+        .into());
     }
     Ok(())
 }

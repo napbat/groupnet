@@ -37,7 +37,7 @@ use std::time::Duration;
 use groupnet_core::NodeId;
 use groupnet_transport::QueueCapacity;
 use groupnet_transport::admission::Admission;
-use groupnet_transport::bulk::BulkTransport;
+use groupnet_transport::bulk::{BulkTransport, DialError, DialErrorKind};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
@@ -292,14 +292,15 @@ impl BulkTransport for IpcBulkTransport {
             .expect("peers lock poisoned")
             .get(to)
             .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown peer"))?;
+            .ok_or_else(|| DialError::new(DialErrorKind::UnknownPeer))?;
         let identity = &self.identity;
         // One deadline covers connecting (a busy Windows pipe is retried) and
         // the handshake.
         let deadline = Instant::now() + identity.handshake_timeout;
         let mut stream = timeout_at(deadline, platform::connect(&address))
             .await
-            .unwrap_or_else(|_| Err(missed_deadline()))?;
+            .unwrap_or_else(|_| Err(missed_deadline()))
+            .map_err(absent)?;
         let dialed = timeout_at(
             deadline,
             handshake::dial(&mut stream, &identity.local, &identity.credential, to),
@@ -336,9 +337,18 @@ impl BulkTransport for IpcBulkTransport {
 }
 
 fn missed_deadline() -> io::Error {
+    DialError::new(DialErrorKind::TimedOut).into()
+}
+
+/// Reports a missing pipe or socket as [`DialErrorKind::Refused`]: the address
+/// names a listener, so its absence is a listener that does not run.
+fn absent(error: io::Error) -> io::Error {
+    if error.kind() != io::ErrorKind::NotFound {
+        return error;
+    }
     io::Error::new(
-        io::ErrorKind::TimedOut,
-        "peer missed the handshake deadline",
+        io::ErrorKind::NotFound,
+        DialError::with_source(DialErrorKind::Refused, error),
     )
 }
 

@@ -29,7 +29,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use groupnet_core::NodeId;
-use groupnet_transport::bulk::BulkTransport;
+use groupnet_transport::bulk::{BulkTransport, DialError, DialErrorKind};
 use tokio::io::DuplexStream;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::mpsc;
@@ -153,7 +153,7 @@ impl BulkTransport for MemBulkTransport {
             let queues = self.queues.lock().expect("bulk network mutex poisoned");
             queues.get(to).cloned()
         }
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown peer"))?;
+        .ok_or_else(|| io::Error::from(DialError::new(DialErrorKind::UnknownPeer)))?;
 
         // Acquire accept capacity before allocating either pipe buffer.
         // A displaced endpoint's queue remains distinct from its replacement.

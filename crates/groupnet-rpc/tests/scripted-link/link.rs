@@ -31,17 +31,28 @@ pub(crate) struct Scripted {
 
 /// The carrier's own error.
 #[derive(Debug)]
-pub(crate) struct ScriptedError(io::Error);
+pub(crate) enum ScriptedError {
+    /// The network behind the link refused; its error may state a kind.
+    Network(io::Error),
+    /// A cause that only this carrier has.
+    CableUnplugged,
+}
 
 impl fmt::Display for ScriptedError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the scripted link did not open")
+        f.write_str(match self {
+            Self::Network(_) => "the scripted link did not open",
+            Self::CableUnplugged => "the cable is unplugged",
+        })
     }
 }
 
 impl std::error::Error for ScriptedError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
+        match self {
+            Self::Network(error) => Some(error),
+            Self::CableUnplugged => None,
+        }
     }
 }
 
@@ -50,7 +61,14 @@ impl BulkTransport for Scripted {
     type Stream = Link;
 
     async fn connect(&self, to: &NodeId) -> Result<Link, ScriptedError> {
-        let inner = self.inner.connect(to).await.map_err(ScriptedError)?;
+        if self.dead.load(Ordering::SeqCst) {
+            return Err(ScriptedError::CableUnplugged);
+        }
+        let inner = self
+            .inner
+            .connect(to)
+            .await
+            .map_err(ScriptedError::Network)?;
         let tick = || self.slow.then(|| Box::pin(sleep(TICK)));
         Ok(Link {
             inner,

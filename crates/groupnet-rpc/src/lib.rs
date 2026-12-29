@@ -264,7 +264,9 @@ pub use config::{
     RpcConfigError, RpcServerConfig, RpcServerConfigError,
 };
 pub use groupnet_transport::QueueCapacity;
-pub use groupnet_transport::bulk::{BulkTransport, DataPlane, DataStream};
+pub use groupnet_transport::bulk::{
+    BulkTransport, DataPlane, DataStream, DialError, DialErrorKind,
+};
 pub use server::{
     NoSubscriptions, RpcServeError, RpcServer, RpcServerHandle, RpcSlot, SinkError,
     SubscribeHandler, SubscriptionSink,
@@ -347,9 +349,10 @@ impl Error for RpcStatus {}
 /// [`RpcClient::subscribe`] did not open, or a [`Subscription`] ended early.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RpcError {
-    /// No connection to the peer could be opened within the connect timeout
-    /// (unregistered, refused, or silent). The request was not sent.
-    Unreachable,
+    /// No connection to the peer could be opened within the connect timeout;
+    /// the [`DialError`] says why ([`DialError::kind`]). The request was not
+    /// sent.
+    Unreachable(DialError),
     /// The timeout ended before the request (or subscribe) was sent: while
     /// it waited for a call slot of the peer, for another call's dial, for
     /// the connect, or for room in the connection's queue. The handler did
@@ -382,7 +385,7 @@ pub enum RpcError {
 impl fmt::Display for RpcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreachable => f.write_str("rpc peer unreachable"),
+            Self::Unreachable(error) => write!(f, "rpc peer unreachable: {error}"),
             Self::NotSent => f.write_str("rpc call timed out before the request was sent"),
             Self::Timeout => f.write_str("rpc call timed out"),
             Self::ConnectionLost => f.write_str("rpc connection lost with the call in flight"),
@@ -401,6 +404,8 @@ impl Error for RpcError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Remote(status) => Some(status),
+            // Its own text is in this error's text; its cause follows.
+            Self::Unreachable(error) => error.source(),
             _ => None,
         }
     }

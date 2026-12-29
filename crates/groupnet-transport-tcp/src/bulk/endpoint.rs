@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::RwLock;
 
 use groupnet_core::NodeId;
+use groupnet_transport::bulk::{DialError, DialErrorKind};
 use tokio::net::{TcpStream, lookup_host};
 
 const MAX_HOST_ENDPOINT_BYTES: usize = 320;
@@ -88,10 +89,14 @@ impl PeerEndpoint {
             Self::Address(addr) => TcpStream::connect(addr).await?,
             Self::Host(host) => {
                 let addresses = lookup_host(host)
-                    .await?
+                    .await
+                    .map_err(|error| DialError::with_source(DialErrorKind::NameNotFound, error))?
                     .take(MAX_RESOLVED_ADDRESSES + 1)
                     .collect::<Vec<_>>();
-                if addresses.is_empty() || addresses.len() > MAX_RESOLVED_ADDRESSES {
+                if addresses.is_empty() {
+                    return Err(DialError::new(DialErrorKind::NameNotFound).into());
+                }
+                if addresses.len() > MAX_RESOLVED_ADDRESSES {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "resolved address count outside bound",
@@ -151,7 +156,7 @@ impl<V: Clone> Peers<V> {
             .expect("peers lock poisoned")
             .get(node)
             .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown peer"))
+            .ok_or_else(|| DialError::new(DialErrorKind::UnknownPeer).into())
     }
 }
 

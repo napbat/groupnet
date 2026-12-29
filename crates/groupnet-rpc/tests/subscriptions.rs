@@ -25,8 +25,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use groupnet_core::NodeId;
 use groupnet_rpc::{
-    FrameLimit, RpcClient, RpcConfig, RpcError, RpcServer, RpcServerConfig, RpcServerHandle,
-    RpcStatus, SinkError, Subscription, SubscriptionSink,
+    DialErrorKind, FrameLimit, RpcClient, RpcConfig, RpcError, RpcServer, RpcServerConfig,
+    RpcServerHandle, RpcStatus, SinkError, Subscription, SubscriptionSink,
 };
 use groupnet_testkit::cluster::eventually;
 use groupnet_transport::bulk::DataPlane;
@@ -441,7 +441,7 @@ async fn an_oversized_zero_budget_or_unroutable_subscribe_is_refused_unsent() {
             .subscribe(&NodeId::new("nobody"), Bytes::from_static(b"count:1"), CALL)
             .await
             .err(),
-        Some(RpcError::Unreachable)
+        Some(RpcError::Unreachable(DialErrorKind::UnknownPeer.into()))
     );
     let mut fits = client
         .subscribe(&to, Bytes::from_static(b"count:1"), CALL)

@@ -12,6 +12,7 @@ use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use groupnet_transport::bulk::{DialError, DialErrorKind};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{AlwaysResolvesClientRawPublicKeys, Resumption};
 use rustls::crypto::{
@@ -147,7 +148,8 @@ fn check_alpn(alpn: Option<&[u8]>) -> io::Result<()> {
     Ok(())
 }
 
-/// Reports a refused hub key as `PermissionDenied`, keeping the TLS error.
+/// Reports a refused hub key as a [`DialErrorKind::WrongPeer`]
+/// (`PermissionDenied`), keeping the TLS error.
 fn refusal(error: io::Error) -> io::Error {
     let pinned = matches!(
         error
@@ -158,10 +160,7 @@ fn refusal(error: io::Error) -> io::Error {
     if !pinned {
         return error;
     }
-    match error.into_inner() {
-        Some(inner) => io::Error::new(io::ErrorKind::PermissionDenied, inner),
-        None => io::Error::from(io::ErrorKind::PermissionDenied),
-    }
+    DialError::with_source(DialErrorKind::WrongPeer, error).into()
 }
 
 /// Verifies a TLS 1.3 handshake signature against a raw public key.

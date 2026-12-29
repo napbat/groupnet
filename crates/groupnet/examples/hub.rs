@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use groupnet::core::NodeId;
-use groupnet::rpc::{RpcClient, RpcError, RpcServer, RpcStatus, SubscriptionSink};
+use groupnet::rpc::{DialErrorKind, RpcClient, RpcError, RpcServer, RpcStatus, SubscriptionSink};
 use groupnet::transport::Bytes;
 use groupnet::transport::admission::{AcceptedPeer, Admission, AdmissionError, JoinRequest};
 use groupnet::transport::bulk::DataPlane;
@@ -141,7 +141,12 @@ async fn main() -> io::Result<()> {
 
     let intruder = client("intruder", &address, b"guess")?;
     let refused = intruder.call(&hub, Bytes::new(), TIMEOUT).await;
-    assert_eq!(refused, Err(RpcError::Unreachable));
+    assert_eq!(
+        refused,
+        Err(RpcError::Unreachable(
+            DialErrorKind::CredentialRefused.into()
+        ))
+    );
     println!("intruder refused: {}", refused.unwrap_err());
     intruder.shutdown();
 
