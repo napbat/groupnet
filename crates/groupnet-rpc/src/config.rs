@@ -174,6 +174,31 @@ impl RpcConfig {
     }
 }
 
+/// The line of one connection's calls that wait for a handler
+/// ([`RpcServerConfig::waiting`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallLine {
+    /// Calls that wait at once. Keep it at least the clients'
+    /// [`RpcConfig::max_in_flight_per_peer`], so that a client within its own
+    /// limit is not refused for its number of calls.
+    pub calls: QueueCapacity,
+    /// Bytes of the request frames that wait at once. A call waits whatever
+    /// its size when no other call does, so the line holds at most the larger
+    /// of this and one frame.
+    pub bytes: NonZeroUsize,
+}
+
+impl Default for CallLine {
+    /// 1024 calls, as many as a default client has in flight, and 1 GiB, as
+    /// much as 64 handlers hold with the default frame limit.
+    fn default() -> Self {
+        Self {
+            calls: QueueCapacity::of(1024),
+            bytes: NonZeroUsize::new(1 << 30).expect("1 GiB is nonzero"),
+        }
+    }
+}
+
 /// Server limits, validated once by
 /// [`RpcServer::with_config`](crate::RpcServer::with_config) (or
 /// [`RpcServer::bind_with`](crate::RpcServer::bind_with), which builds on it).
@@ -182,9 +207,21 @@ pub struct RpcServerConfig {
     /// The largest RPC frame (head included) this server accepts or sends.
     /// Match the clients' [`RpcConfig::max_frame_bytes`].
     pub max_frame_bytes: FrameLimit,
-    /// Handlers run concurrently for one connection; at the limit the server
-    /// stops reading that connection until one finishes.
+    /// Handlers run concurrently for one connection; at the limit further
+    /// calls wait for one to finish, in arrival order and within their own
+    /// deadline.
     pub max_concurrent_per_connection: QueueCapacity,
+    /// The calls of one connection that may wait for a handler; `None` lets
+    /// none wait. A call that may not wait is answered with an
+    /// [`RpcStatus::TOO_MANY_CALLS`](crate::RpcStatus::TOO_MANY_CALLS) error
+    /// without running, and the connection stays up. The server goes on
+    /// reading the connection either way, so a cancel and the end of the
+    /// connection take effect at once.
+    ///
+    /// Two nodes that call each other from their handlers can wait for each
+    /// other until a deadline ends; with `None` such a circle is refused at
+    /// once.
+    pub waiting: Option<CallLine>,
     /// Connections served at once across all peers. At the limit
     /// [`RpcServer::serve`](crate::RpcServer::serve) refuses a connection
     /// ([`RpcServeError::AtCapacity`](crate::RpcServeError::AtCapacity)) and
@@ -205,12 +242,14 @@ pub struct RpcServerConfig {
 }
 
 impl Default for RpcServerConfig {
-    /// 16 MiB frames, 64 concurrent handlers per connection, 1024
-    /// connections, 120 s idle, 64 subscriptions per connection.
+    /// 16 MiB frames, 64 concurrent handlers per connection and the default
+    /// [`CallLine`] behind them, 1024 connections, 120 s idle, 64
+    /// subscriptions per connection.
     fn default() -> Self {
         Self {
             max_frame_bytes: FrameLimit::DEFAULT,
             max_concurrent_per_connection: QueueCapacity::of(64),
+            waiting: Some(CallLine::default()),
             max_connections: QueueCapacity::of(1024),
             idle_timeout: Duration::from_secs(120),
             max_subscriptions_per_connection: QueueCapacity::of(64),

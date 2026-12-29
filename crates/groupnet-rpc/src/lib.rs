@@ -219,8 +219,12 @@
 //!   ([`RpcServeError::AtCapacity`]), [`RpcServer::reserve`] waits, and a
 //!   [`bind`](RpcServer::bind) accept loop stops accepting until one ends.
 //! * A server runs at most `max_concurrent_per_connection` call handlers per
-//!   connection; past that it stops reading the connection, which pushes
-//!   back on the caller through the transport.
+//!   connection. Past that, calls wait in arrival order and within their own
+//!   deadline, within the bounds of `waiting` ([`CallLine`]); one more, or
+//!   each one without a line, is answered [`RpcStatus::TOO_MANY_CALLS`]
+//!   without running. The server goes on
+//!   reading the connection at the limit, so credit, a cancel and the end of
+//!   the connection never wait for a handler.
 //! * A server runs at most `max_subscriptions_per_connection` subscriptions
 //!   per connection, apart from the call handlers; one more is answered
 //!   [`RpcStatus::TOO_MANY_SUBSCRIPTIONS`] (and every subscribe to a server
@@ -249,7 +253,7 @@ use tokio::sync::mpsc;
 pub use bytes::Bytes;
 pub use client::{RpcClient, Subscription};
 pub use config::{
-    FrameLimit, FrameLimitError, MAX_TIMEOUT, RpcConfig, RpcConfigError, RpcServerConfig,
+    CallLine, FrameLimit, FrameLimitError, MAX_TIMEOUT, RpcConfig, RpcConfigError, RpcServerConfig,
     RpcServerConfigError,
 };
 pub use groupnet_transport::QueueCapacity;
@@ -297,6 +301,11 @@ impl RpcStatus {
     /// [`max_subscriptions_per_connection`](RpcServerConfig::max_subscriptions_per_connection)
     /// live subscriptions; the subscribe handler did not run.
     pub const TOO_MANY_SUBSCRIPTIONS: u16 = 0xFF05;
+    /// Every handler of the connection is busy, and the call may not wait:
+    /// the line of [`waiting`](RpcServerConfig::waiting) calls is full, or
+    /// there is none.
+    /// The handler did not run, so the call can be repeated.
+    pub const TOO_MANY_CALLS: u16 = 0xFF06;
 
     /// A status with `code` and `message`.
     #[must_use]

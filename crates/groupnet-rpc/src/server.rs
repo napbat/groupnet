@@ -4,6 +4,7 @@
 
 mod connection;
 mod subscription;
+mod turns;
 
 use std::error::Error;
 use std::fmt;
@@ -249,11 +250,11 @@ impl<H, S> RpcServer<H, S> {
     ///
     /// The stream is the server's from here on: answers are written by one
     /// writer per connection, so frames never interleave, and at most
-    /// `max_concurrent_per_connection` handlers run for it — past that the
-    /// server stops reading it, which pushes back on the caller through the
-    /// transport. Whatever chose the stream (a protocol tag the application
-    /// read first, say) must already be consumed: the next byte on it is the
-    /// first RPC frame.
+    /// `max_concurrent_per_connection` handlers run for it — past that its
+    /// calls wait in arrival order in the [`CallLine`](crate::CallLine) of
+    /// `waiting`, while the server goes on reading. Whatever chose the stream (a protocol tag
+    /// the application read first, say) must already be consumed: the next
+    /// byte on it is the first RPC frame.
     ///
     /// # Errors
     /// [`RpcServeError::AtCapacity`] if `max_connections` connections are

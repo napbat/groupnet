@@ -12,13 +12,14 @@ use futures_util::FutureExt;
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use groupnet_core::NodeId;
 use groupnet_transport::bulk::DataStream;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
 use super::subscription::{Opening, SubscribeHandler, Subscriptions};
+use super::turns::{Turn, Turns};
 use crate::codec::{ERROR_HEAD, Encoded, Frame, RESPONSE_HEAD};
-use crate::config::{FrameLimit, RpcServerConfig};
+use crate::config::{CallLine, FrameLimit, RpcServerConfig};
 use crate::{RpcStatus, write_frames};
 
 /// Counts one live connection and holds its admission slot for as long as
@@ -96,7 +97,10 @@ async fn idle_out(work: &mut JoinSet<()>, idle: Duration) {
 
 /// Reads frames until the connection ends: one bounded task per request,
 /// one task per subscription, and credit and cancels applied to their
-/// subscriptions. Returns on a clean end, a read error, any frame a client
+/// subscriptions. A request over the handler limit waits in its own task, so
+/// the reader still sees the frames after it and the end of the connection.
+/// Only a full answer queue holds the reader, and then the writer sees the
+/// connection end. Returns on a clean end, a read error, any frame a client
 /// must not send (or a subscription protocol violation), or idleness.
 async fn read_frames<R, H, F, S>(
     reader: &mut DataStream<R>,
@@ -111,7 +115,7 @@ where
     F: Future<Output = Result<Bytes, RpcStatus>> + Send + 'static,
     S: SubscribeHandler,
 {
-    let permits = Arc::new(Semaphore::new(config.max_concurrent_per_connection.get()));
+    let turns = Turns::new(&config);
     // Dropped with this future, which aborts every handler and subscription
     // still running. Declared first so it drops last: the table below ends
     // its subscriptions before their tasks are aborted.
@@ -181,20 +185,35 @@ where
             )
             | Err(_) => return ReadEnd::Closed,
         };
-        // At the handler limit, stop reading until one finishes, so the
-        // caller feels the back-pressure. Subscriptions hold no handler slot,
-        // so this wait always ends: every call handler has a deadline.
-        let Ok(permit) = permits.clone().acquire_owned().await else {
-            return ReadEnd::Closed;
-        };
-        work.spawn(answer(
-            request,
-            handler.clone(),
-            answers.clone(),
-            permit,
-            config.max_frame_bytes,
-        ));
+        if let Some(turn) = turns.admit(bytes.len()) {
+            work.spawn(answer(
+                request,
+                handler.clone(),
+                answers.clone(),
+                turn,
+                config.max_frame_bytes,
+            ));
+        } else {
+            let refusal = Frame::Error {
+                id: request.id,
+                status: too_many_calls(&config).truncated(config.max_frame_bytes.body(ERROR_HEAD)),
+            };
+            // The writer is gone only when the connection is; nobody to tell.
+            let _ = answers.send(refusal.encode()).await;
+        }
     }
+}
+
+/// The answer to a call that finds every handler busy and no place to wait.
+fn too_many_calls(config: &RpcServerConfig) -> RpcStatus {
+    let running = config.max_concurrent_per_connection.get();
+    let message = match config.waiting {
+        Some(CallLine { calls, bytes }) => format!(
+            "at most {running} calls run and {calls} calls of {bytes} bytes wait per connection"
+        ),
+        None => format!("at most {running} calls run per connection"),
+    };
+    RpcStatus::new(RpcStatus::TOO_MANY_CALLS, message)
 }
 
 /// One decoded request, stamped with its server-side deadline.
@@ -205,12 +224,14 @@ struct Request {
     payload: Bytes,
 }
 
-/// Runs one handler within its deadline and queues its answer.
+/// Waits for the request's turn, runs its handler, both within its deadline,
+/// and queues its answer. The turn is held until the answer is queued, so a
+/// client that reads no answers cannot pile up finished calls.
 async fn answer<H, F>(
     request: Request,
     handler: H,
     answers: mpsc::Sender<Encoded>,
-    _permit: OwnedSemaphorePermit,
+    mut turn: Turn,
     max_frame_bytes: FrameLimit,
 ) where
     H: Fn(NodeId, Bytes) -> F + Send + 'static,
@@ -223,7 +244,8 @@ async fn answer<H, F>(
         payload,
     } = request;
     let deadline_exceeded = || RpcStatus::new(RpcStatus::DEADLINE_EXCEEDED, "deadline exceeded");
-    let outcome = if Instant::now() >= deadline {
+    let waited = timeout_at(deadline, turn.wait()).await;
+    let outcome = if !matches!(waited, Ok(Ok(()))) || Instant::now() >= deadline {
         Err(deadline_exceeded())
     } else {
         // The call itself sits inside the guarded future, so a handler that

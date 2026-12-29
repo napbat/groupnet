@@ -178,7 +178,12 @@ API shape: `RpcServer::with_subscriptions(call_handler, subscribe_handler)`
 handler gets the caller, the payload and a `SubscriptionSink` whose `send`
 waits for credit; returning `Ok(())` sends End, `Err(status)` sends Error. A
 Cancel or the end of the connection drops the handler's future, so a client
-that stops reading cannot pin a subscription slot.
+that stops reading cannot pin a subscription slot. The server also reads the
+connection while every call handler is busy: calls over the handler limit wait
+in a line bounded in calls and bytes (`RpcServerConfig::waiting`), and a call
+that finds the line full, or a server without a line, is answered
+`TOO_MANY_CALLS`. So a Cancel, a Credit and the end of the connection
+never wait for a call.
 `RpcClient::subscribe(peer, payload, timeout)` returns once the Subscribe is
 sent — the wire has no acknowledgement, so a refusal (no subscribe handler:
 `SUBSCRIPTIONS_UNSUPPORTED`; the per-connection limit:
