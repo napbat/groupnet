@@ -7,7 +7,7 @@ use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use groupnet_consistency::replication::{
     AdapterFailure, ApplicationAdapter, ApplyRequest, BoundComparison, Checkpoint, CheckpointLimit,
@@ -407,6 +407,10 @@ fn limits() -> Limits {
 
 #[tokio::test]
 async fn first_operation_budget_starts_before_blocked_cursor_encoding() {
+    /// The budget of one operation. The gate outlasts it.
+    const ATTEMPT: Duration = Duration::from_millis(25);
+    /// Longer than the test, so that the state after the first operation stays.
+    const RETRY: Duration = Duration::from_secs(3600);
     let cluster = MemCluster::builder(&["event-first-deadline"])
         .group("stores")
         .spawn()
@@ -415,15 +419,14 @@ async fn first_operation_budget_starts_before_blocked_cursor_encoding() {
     let gate = Arc::new(CursorGate::default());
     *source.cursor_gate.lock().expect("cursor gate lock") = Some(Arc::clone(&gate));
     let mut bounds = limits();
-    bounds.core.attempt_timeout_ms = 25;
-    bounds.core.retry_ms = 1_000;
+    bounds.core.attempt_timeout_ms = u64::try_from(ATTEMPT.as_millis()).expect("fits");
+    bounds.core.retry_ms = u64::try_from(RETRY.as_millis()).expect("fits");
     let manager = Arc::new(
         Replication::new(cluster.groups[0].clone(), source.clone(), StubApp, bounds)
             .expect("manager")
             .with_event_complete(MemSink::default(), SubscriptionLimits::default())
             .expect("named capability"),
     );
-    let started = Instant::now();
     let opening_manager = Arc::clone(&manager);
     let opening = tokio::task::spawn_blocking(move || {
         opening_manager.open_named(
@@ -443,10 +446,8 @@ async fn first_operation_budget_starts_before_blocked_cursor_encoding() {
         gate.entered.load(Ordering::Acquire)
     })
     .await;
-    eventually_within("first operation deadline elapsed", SETTLE, || {
-        started.elapsed() >= Duration::from_millis(75)
-    })
-    .await;
+    // The budget runs already, however late this task saw the gate.
+    tokio::time::sleep(2 * ATTEMPT).await;
     gate.release();
     let handle = opening.await.expect("opening task").expect("named open");
     eventually_within("expired initial registration backed off", SETTLE, || {
