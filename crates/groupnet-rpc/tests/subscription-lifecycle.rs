@@ -5,6 +5,8 @@
 //! * a server that goes away ends an open subscription `ConnectionLost`;
 //! * a shut-down client ends its subscriptions `Shutdown`, and the server's
 //!   sink fails `Disconnected` once the connection is gone;
+//! * a server that disconnects some peers ends exactly their connections, and
+//!   a peer it disconnected may connect again;
 //! * a server runs at most `max_subscriptions_per_connection` per
 //!   connection, refusing more with `TOO_MANY_SUBSCRIPTIONS`, and admits
 //!   the next once one is cancelled;
@@ -155,6 +157,33 @@ async fn a_shut_down_client_ends_its_subscriptions_and_the_sink_disconnects() {
     })
     .await;
     assert_eq!(sink.send(ping()).await, Err(SinkError::Disconnected));
+}
+
+#[tokio::test]
+async fn a_server_disconnects_the_peers_that_match_and_no_other() {
+    let net = MemBulkNet::new();
+    let mut hub = hub(&net, "s", RpcServerConfig::default());
+    let revoked = client(&net, "laptop-1", RpcConfig::default());
+    let kept = client(&net, "desk-1", RpcConfig::default());
+
+    let mut ended = ready(&revoked, "s").await;
+    let mut sink = hub.lent.recv().await.expect("lent sink");
+    let _held = ready(&kept, "s").await;
+    let is_laptop = |peer: &NodeId| peer.as_str().starts_with("laptop-");
+    assert_eq!(hub.server.disconnect(is_laptop), 1);
+
+    assert_eq!(ended.next().await, Some(Err(RpcError::ConnectionLost)));
+    assert_eq!(sink.send(ping()).await, Err(SinkError::Disconnected));
+    eventually("the disconnected connection to be released", || {
+        hub.server.connections() == 1
+    })
+    .await;
+    assert_eq!(kept.call(&NodeId::new("s"), ping(), CALL).await, Ok(ping()));
+    assert_eq!(hub.server.disconnect(is_laptop), 0);
+
+    // The server bars nobody; that is the admission policy's part.
+    let _again = ready(&revoked, "s").await;
+    assert_eq!(hub.server.connections(), 2);
 }
 
 #[tokio::test]

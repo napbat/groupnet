@@ -3,12 +3,12 @@
 //! [`RpcServer::bind`] layers an accept loop over a plane on top of that.
 
 mod connection;
+mod peers;
 mod subscription;
 mod turns;
 
 use std::error::Error;
 use std::fmt;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use crate::config::{RpcServerConfig, RpcServerConfigError};
 use crate::{RpcStatus, lock};
 
-use connection::Live;
+use peers::Peers;
 
 pub use subscription::{NoSubscriptions, SinkError, SubscribeHandler, SubscriptionSink};
 
@@ -63,7 +63,7 @@ struct Shared {
     config: RpcServerConfig,
     /// One permit per admissible connection; closed by `shutdown`.
     admission: Arc<Semaphore>,
-    connections: Arc<AtomicUsize>,
+    connections: Arc<Peers>,
     /// Every connection task; dropping the set aborts them all.
     tasks: Mutex<JoinSet<()>>,
 }
@@ -82,7 +82,7 @@ impl fmt::Debug for Shared {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Shared")
             .field("config", &self.config)
-            .field("connections", &self.connections.load(Ordering::SeqCst))
+            .field("connections", &self.connections.count())
             .finish_non_exhaustive()
     }
 }
@@ -236,7 +236,7 @@ impl<H, S> RpcServer<H, S> {
             shared: Arc::new(Shared {
                 config,
                 admission: Arc::new(Semaphore::new(config.max_connections.get())),
-                connections: Arc::new(AtomicUsize::new(0)),
+                connections: Arc::new(Peers::default()),
                 tasks: Mutex::new(JoinSet::new()),
             }),
         }
@@ -312,7 +312,22 @@ impl<H, S> RpcServer<H, S> {
     /// Connections currently being served.
     #[must_use]
     pub fn connections(&self) -> usize {
-        self.shared.connections.load(Ordering::SeqCst)
+        self.shared.connections.count()
+    }
+
+    /// Ends every served connection whose peer `matches`, as a lost
+    /// connection ends: its handlers and subscriptions are dropped, and the
+    /// peer's calls on it fail. Returns how many it asked to end; each ends
+    /// asynchronously. `matches` must not call this server.
+    ///
+    /// It ends what is served now and bars nobody: a peer that may still
+    /// connect does so again. To revoke a peer, first make the admission
+    /// policy refuse it, and then call this. A connection that the policy
+    /// admitted before may still wait to be accepted, where no server knows
+    /// it; the application must check such a peer again at its first call or
+    /// subscribe.
+    pub fn disconnect(&self, matches: impl Fn(&NodeId) -> bool) -> usize {
+        self.shared.connections.disconnect(matches)
     }
 
     /// Refuses every later connection and aborts every connection with its
@@ -344,7 +359,7 @@ impl<H, S> RpcServer<H, S> {
         }
         // Reap finished connections; the set stays bounded by the live ones.
         while tasks.try_join_next().is_some() {}
-        let live = Live::enter(&shared.connections, permit);
+        let live = shared.connections.enter(from.clone(), permit);
         tasks.spawn(connection::serve(
             from,
             stream,
@@ -452,7 +467,13 @@ impl RpcServerHandle {
     /// Connections currently being served.
     #[must_use]
     pub fn connections(&self) -> usize {
-        self.shared.connections.load(Ordering::SeqCst)
+        self.shared.connections.count()
+    }
+
+    /// Ends every served connection whose peer `matches`, as
+    /// [`RpcServer::disconnect`] does; read there how to revoke a peer.
+    pub fn disconnect(&self, matches: impl Fn(&NodeId) -> bool) -> usize {
+        self.shared.connections.disconnect(matches)
     }
 }
 

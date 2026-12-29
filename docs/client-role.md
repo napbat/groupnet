@@ -217,6 +217,11 @@ sent — the wire has no acknowledgement, so a refusal (no subscribe handler:
 Dropping the `Subscription` sends Cancel. End, Credit and Cancel frames have an
 exact length, an item beyond the client's credit or credit beyond the window
 is a protocol breach, and each drops the connection.
+`RpcServer::disconnect` (and `RpcServerHandle::disconnect`) ends the served
+connections of the peers that match, as a lost connection ends. To revoke a
+client, make the admission policy refuse it first, then disconnect it, and
+check it again at its first call or subscribe: a connection admitted before the
+revocation may still wait to be accepted.
 Live subscriptions keep a connection from being idle on both sides, and both
 sides bound them (`max_subscriptions_per_peer`,
 `max_subscriptions_per_connection`).

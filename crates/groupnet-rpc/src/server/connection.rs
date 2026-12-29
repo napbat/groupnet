@@ -1,10 +1,7 @@
-//! One served connection: admission bookkeeping, the bounded frame reader,
-//! the per-request handler and per-subscription tasks and the single answer
+//! One served connection: the bounded frame reader, the per-request handler and per-subscription tasks and the single answer
 //! writer.
 
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -12,10 +9,11 @@ use futures_util::FutureExt;
 use futures_util::io::{AsyncRead, AsyncWrite};
 use groupnet_core::NodeId;
 use groupnet_transport::bulk::DataStream;
-use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout_at};
 
+use super::peers::Live;
 use super::subscription::{Opening, SubscribeHandler, Subscriptions};
 use super::turns::{Turn, Turns};
 use crate::RpcStatus;
@@ -23,30 +21,6 @@ use crate::codec::{ERROR_HEAD, Encoded, Frame, RESPONSE_HEAD};
 use crate::config::{CallLine, FrameLimit, RpcServerConfig};
 use crate::halves::{self, FrameReader, Received};
 use crate::pulse::Pulse;
-
-/// Counts one live connection and holds its admission slot for as long as
-/// it exists — including a task aborted before its first poll, since the
-/// guard is moved into the future.
-pub(super) struct Live {
-    count: Arc<AtomicUsize>,
-    _slot: OwnedSemaphorePermit,
-}
-
-impl Live {
-    pub(super) fn enter(count: &Arc<AtomicUsize>, slot: OwnedSemaphorePermit) -> Self {
-        count.fetch_add(1, Ordering::SeqCst);
-        Self {
-            count: count.clone(),
-            _slot: slot,
-        }
-    }
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        self.count.fetch_sub(1, Ordering::SeqCst);
-    }
-}
 
 /// How a connection's frame reader ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,17 +32,35 @@ enum ReadEnd {
     Idle,
 }
 
-/// Serves one connection: requests and subscriptions are read and
-/// dispatched, answers and items flow through a single writer. Either side
-/// ending ends the connection, and with it every handler and subscription
-/// still running for it; an idle connection first writes the answers its
-/// finished handlers queued.
+/// Serves one connection until it ends or the server disconnects its peer.
 pub(super) async fn serve<T, H, F, S>(
     from: NodeId,
     stream: DataStream<T>,
     handlers: (H, S),
     config: RpcServerConfig,
-    _live: Live,
+    live: Live,
+) where
+    T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    H: Fn(NodeId, Bytes) -> F + Clone + Send + 'static,
+    F: Future<Output = Result<Bytes, RpcStatus>> + Send + 'static,
+    S: SubscribeHandler,
+{
+    tokio::select! {
+        () = run(from, stream, handlers, config) => {}
+        () = live.ended() => {}
+    }
+}
+
+/// Runs one connection: requests and subscriptions are read and
+/// dispatched, answers and items flow through a single writer. Either side
+/// ending ends the connection, and with it every handler and subscription
+/// still running for it; an idle connection first writes the answers its
+/// finished handlers queued.
+async fn run<T, H, F, S>(
+    from: NodeId,
+    stream: DataStream<T>,
+    handlers: (H, S),
+    config: RpcServerConfig,
 ) where
     T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     H: Fn(NodeId, Bytes) -> F + Clone + Send + 'static,
